@@ -1,0 +1,13 @@
+{
+  "name": "Трамвай смерті",
+  "short_name": "Трамвай",
+  "description": "Гальма відмовили. Совість — теж.",
+  "lang": "uk",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#0d0a1f",
+  "theme_color": "#17132f",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

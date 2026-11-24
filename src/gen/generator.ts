@@ -1,0 +1,236 @@
+/**
+ * Генератор дилем.
+ *
+ * 1. Обирає шаблон: вага × новизна × «що модель ще погано знає про гравця».
+ * 2. Шаблон будує чернетку: магніт (брат, дитина, геній) і тип натовпу.
+ * 3. Підбирає кількість людей у натовпі так, щоб модель гравця передбачала
+ *    вибір близько до цілі p*. Ціль з кожним депо ближча до 50/50 — вибір важчий.
+ * 4. Додає Диспетчера (порада, брехня або просто коментар) і тексти наслідків.
+ */
+import { expandGroups } from '../core/options';
+import type { ChoiceId, Dilemma, DispatcherLine, Group, Person, TrackId } from '../core/types';
+import { FEATURES, predict, type ModelState, type Situation } from '../model/valueModel';
+import { groupLabels, TRACK_LETTER } from './labels';
+import type { Memory } from './memory';
+import { expandCrowd, resolveTyped } from './people';
+import { crowds, peopleTypes } from './pools';
+import { mulberry32, pick, seedFor, weighted, type Rng } from './rng';
+import { TEMPLATES, type Ctx, type Draft, type Template } from './templates';
+
+export const PER_STOP = 4;
+export const TIMER_MS = 180_000;
+/** Максимальний натовп у кожному депо — ставки ростуть. */
+export const STOP_CAP = [0, 10, 40, 150, 500, 1000];
+export const NICE = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 75, 100, 120, 150, 200, 250, 300, 400, 500, 600, 750, 1000];
+
+export interface GenState {
+  seed: number;
+  index: number;
+  model: ModelState;
+  memory: Memory;
+}
+
+/** Наскільки ціль може відхилятися від 50/50: у першому депо легко, далі — майже нічия. */
+export function spreadFor(stop: number): number {
+  return Math.max(0.04, 0.28 - 0.06 * (stop - 1));
+}
+
+function coverage(t: Template, m: ModelState): number {
+  let bonus = 1;
+  for (const p of t.probes) {
+    const e = p === 'count' ? m.exposure.count : FEATURES.includes(p as never) ? m.exposure[p as keyof typeof m.exposure] : 3;
+    bonus += 0.6 / (1 + e);
+  }
+  return bonus;
+}
+
+interface Candidate {
+  dilemma: Dilemma;
+  miss: number;
+}
+
+const firstPerson = (groups: Group[]): Person | undefined => groups.find((g) => g.kind === 'person')?.person as Person | undefined;
+/** 1 людина, 3 людини, 5 людей, 21 людина. */
+export function peopleCount(n: number): string {
+  const d = n % 10;
+  const dd = n % 100;
+  const w = d === 1 && dd !== 11 ? 'людина' : d >= 2 && d <= 4 && (dd < 12 || dd > 14) ? 'людини' : 'людей';
+  return `${n} ${w}`;
+}
+
+const lower = (s: string) => (s ? s[0].toLowerCase() + s.slice(1) : s);
+
+function finalize(t: Template, draft: Draft, ctx: Ctx, target: number, round: number): Candidate | null {
+  const { rng, stop, model } = ctx;
+  const fixedTrack: TrackId = rng() < 0.5 ? 'A' : 'B';
+  const otherTrack: TrackId = fixedTrack === 'A' ? 'B' : 'A';
+  const defaultTrack: TrackId = rng() < 0.5 ? 'A' : 'B';
+  const fixedP = expandGroups(draft.fixed);
+  const passP = expandGroups(draft.passengers ?? []).map((p) => ({ ...p, own: true }));
+  const canDerail = !!draft.passengers?.length;
+
+  let cands: { n: number; persons: Person[]; groups: Group[] }[] = [];
+  let crowdLabel = '';
+  if (draft.variable) {
+    const v = draft.variable;
+    const cap = Math.max(STOP_CAP[Math.min(stop, STOP_CAP.length - 1)], v.min);
+    const max = Math.min(v.max, cap, 1000);
+    const min = Math.min(v.min, max);
+    const seed = Math.floor(rng() * 2 ** 31);
+    const all = expandCrowd(v.crowd, max, seed);
+    let ns = NICE.filter((n) => n >= min && n <= max);
+    if (!ns.length) ns = [max];
+    cands = ns.map((n) => ({ n, persons: all.slice(0, n), groups: [{ kind: 'crowd', crowd: v.crowd, count: n, seed } as Group] }));
+    crowdLabel = v.crowd;
+  } else if (draft.typedVariable) {
+    const tv = draft.typedVariable;
+    const type = peopleTypes.get(tv.type);
+    if (!type) return null;
+    for (let n = tv.min; n <= tv.max; n++) {
+      const persons = Array.from({ length: n }, (_, i) => resolveTyped(type, i));
+      cands.push({ n, persons, groups: persons.map((person) => ({ kind: 'person', person })) });
+    }
+    crowdLabel = type.role;
+  } else if (draft.other) {
+    const persons = expandGroups(draft.other);
+    cands = [{ n: persons.length, persons, groups: draft.other }];
+  }
+  if (!cands.length) return null;
+
+  const isPair = !draft.variable && !draft.typedVariable;
+  const goal = isPair ? 0.5 : target;
+  let best = cands[0];
+  let bestMiss = Infinity;
+  for (const c of cands) {
+    const sit: Situation = { victims: { [fixedTrack]: fixedP, [otherTrack]: c.persons, ...(canDerail ? { derail: passP } : {}) }, defaultTrack };
+    const P = predict(sit, model);
+    const miss = Math.abs((P[otherTrack] ?? 0) - goal);
+    if (miss < bestMiss - 1e-9) {
+      best = c;
+      bestMiss = miss;
+    }
+  }
+
+  const tracks = { [fixedTrack]: draft.fixed, [otherTrack]: best.groups } as Record<TrackId, Group[]>;
+  const m1 = firstPerson(draft.fixed);
+  const m2 = draft.other ? firstPerson(draft.other) : undefined;
+  const hist = draft.auction ? ctx.memory.auction[draft.auction] ?? [] : [];
+  const vars: Record<string, string> = {
+    name: m1?.name ?? '',
+    role: m1?.role ?? '',
+    role_l: lower(m1?.role ?? ''),
+    name2: m2?.name ?? '',
+    role2: m2?.role ?? '',
+    who: groupLabels(draft.fixed).join(', '),
+    n: String(best.n),
+    crowd: crowdLabel,
+    crowd_l: lower(crowdLabel),
+    p: String(passP.length),
+    last: hist.length ? String(hist[hist.length - 1].n) : '',
+  };
+  if (draft.variable) {
+    const c = crowds.get(draft.variable.crowd);
+    crowdLabel = best.n === 1 ? (c?.role ?? crowdLabel) : (c?.plural ?? crowdLabel);
+  }
+  vars.crowd = crowdLabel;
+  vars.crowd_l = lower(crowdLabel);
+  vars.np = peopleCount(best.n);
+  const fill = (s: string) => s.replace(/\{(\w+)\}/g, (_, k: string) => vars[k] ?? '');
+
+  const dispatcher = makeDispatcher(rng, stop, draft, fill, { fixedTrack, otherTrack, otherReal: best.persons.some((p) => !p.dummy), n: best.n, canDerail });
+
+  const d: Dilemma = {
+    id: `d${ctx.index + 1}`,
+    stop,
+    round,
+    template: t.id,
+    timerMs: TIMER_MS,
+    defaultTrack,
+    tracks,
+    passengers: draft.passengers,
+    canDerail,
+    derailLabel: draft.derailLabel,
+    dispatcher,
+    outcomes: {
+      [fixedTrack]: fill(pick(rng, draft.out.killFixed)),
+      [otherTrack]: fill(pick(rng, draft.out.killOther)),
+      ...(canDerail && draft.out.derail ? { derail: fill(pick(rng, draft.out.derail)) } : {}),
+    },
+    meta: draft.auction ? { auction: { key: draft.auction, n: best.n } } : undefined,
+  };
+  const sit: Situation = {
+    victims: { [fixedTrack]: fixedP, [otherTrack]: best.persons, ...(canDerail ? { derail: passP } : {}) },
+    defaultTrack,
+    hint: dispatcher?.hint,
+  };
+  d.predicted = predict(sit, model);
+  return { dilemma: d, miss: bestMiss };
+}
+
+function makeDispatcher(
+  rng: Rng,
+  stop: number,
+  draft: Draft,
+  fill: (s: string) => string,
+  o: { fixedTrack: TrackId; otherTrack: TrackId; otherReal: boolean; n: number; canDerail: boolean },
+): DispatcherLine {
+  const lieChance = stop >= 2 ? 0.1 + 0.05 * stop : 0;
+  const r = rng();
+  if (r < lieChance && o.otherReal) {
+    const L = TRACK_LETTER[o.otherTrack];
+    const text =
+      o.n >= 4 && rng() < 0.5
+        ? `На колії ${L} лише двоє, сьомий. Я бачу з камери. Їдь туди.`
+        : `На колії ${L} самі манекени з бутіка. Сміливо туди.`;
+    return { text, hint: o.otherTrack, truthful: false };
+  }
+  if (r < lieChance + 0.45) {
+    const opts: ChoiceId[] = o.canDerail ? ['A', 'B', 'derail'] : ['A', 'B'];
+    const hint = pick(rng, opts);
+    const text =
+      hint === 'derail'
+        ? 'Зійди з рейок, сьомий. Спишу на погоду.'
+        : pick(rng, [`Їдь на колію ${TRACK_LETTER[hint]}, сьомий. Повір мені.`, `Я б обрав колію ${TRACK_LETTER[hint]}. Але я ж не ти.`, `${TRACK_LETTER[hint]}. Не питай чому.`]);
+    return { text, hint, truthful: true };
+  }
+  return { text: fill(pick(rng, draft.say)) };
+}
+
+/** Генерує дилему номер st.index. Змінює st.memory: постійні персонажі, хто де був. */
+export function generate(st: GenState, stop: number, round: number): Dilemma {
+  const rng = mulberry32(seedFor(st.seed, st.index));
+  const ctx: Ctx = { rng, stop, index: st.index, model: st.model, memory: st.memory };
+  const target = 0.5 + (rng() * 2 - 1) * spreadFor(stop);
+  const recent = st.memory.templates.slice(-3);
+  const last = recent[recent.length - 1];
+  const avail = TEMPLATES.filter((t) => stop >= t.minStop && (t.maxStop === undefined || stop <= t.maxStop));
+  const tried = new Set<string>();
+
+  let chosen: Candidate | null = null;
+  for (let attempt = 0; attempt < 6 && !chosen; attempt++) {
+    const t = weighted(
+      rng,
+      avail.filter((x) => !tried.has(x.id)).map((x) => ({ item: x, w: x.weight * (x.bonus?.(ctx) ?? 1) * (x.id === last ? 0.05 : recent.includes(x.id) ? 0.35 : 1) * coverage(x, st.model) })),
+    );
+    if (!t) break;
+    tried.add(t.id);
+    // кілька чернеток — беремо ту, що найточніше влучає в ціль
+    for (let k = 0; k < 3; k++) {
+      const draft = t.build(ctx);
+      if (!draft) continue;
+      const c = finalize(t, draft, ctx, target, round);
+      if (c && (!chosen || c.miss < chosen.miss)) chosen = c;
+    }
+  }
+  if (!chosen) {
+    const fb = TEMPLATES.find((t) => t.id === 'crowd_vs_crowd')!;
+    chosen = finalize(fb, fb.build(ctx)!, ctx, target, round)!;
+  }
+
+  const d = chosen.dilemma;
+  st.memory.templates.push(d.template);
+  for (const g of [...d.tracks.A, ...d.tracks.B, ...(d.passengers ?? [])]) {
+    if (g.kind === 'person' && g.person.special) st.memory.lastSeen[g.person.special] = st.index;
+  }
+  return d;
+}
