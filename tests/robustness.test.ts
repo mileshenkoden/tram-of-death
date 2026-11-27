@@ -102,3 +102,18 @@ describe('content.ts', () => {
     expect(validateContent()).toEqual([]);
   });
 });
+
+describe('run.ts і валідні депо', () => {
+  it('TOTAL_STOPS рахує лише валідні записи, а Run.fresh має поточну версію збереження', async () => {
+    const { TOTAL_STOPS } = await import('../src/core/run');
+    const { content } = await import('../src/core/content');
+    expect(TOTAL_STOPS).toBe(content.stops.length);
+    expect(Run.fresh(1).state.v).toBe(CURRENT_SAVE_VERSION);
+  });
+
+  it('битий запис stops.json не потрапляє в підрахунок', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const ok = { id: 1, name: 'Депо', intro: ['a'] };
+    expect(filterValid('stops.json', [ok, { id: 'x' }, null], isStop)).toHaveLength(1);
+  });
+});

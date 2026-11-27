@@ -1,12 +1,13 @@
-import stopsJson from '../data/stops.json';
+import { content } from './content';
 import { generate, PER_STOP } from '../gen/generator';
 import { freshMemory, type Memory } from '../gen/memory';
 import { freshModel, update, type ModelState, type Situation } from '../model/valueModel';
 import { instancesOf, optionsOf, realVictims } from './options';
+import { CURRENT_SAVE_VERSION } from './save';
 import type { ChoiceRecord, Dilemma } from './types';
 
-export const SAVE_VERSION = 2;
-export const TOTAL_STOPS = (stopsJson as unknown[]).length;
+/** Кількість депо — лише валідні записи stops.json (битий запис відкинуто в content). */
+export const TOTAL_STOPS = content.stops.length;
 export const TOTAL_DILEMMAS = TOTAL_STOPS * PER_STOP;
 
 export interface RunState {
@@ -32,7 +33,7 @@ export class Run {
   constructor(public state: RunState) {}
 
   static fresh(seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0): Run {
-    return new Run({ v: SAVE_VERSION, seed, index: 0, dilemmas: [], log: [], model: freshModel(), memory: freshMemory() });
+    return new Run({ v: CURRENT_SAVE_VERSION, seed, index: 0, dilemmas: [], log: [], model: freshModel(), memory: freshMemory() });
   }
 
   get total(): number {
