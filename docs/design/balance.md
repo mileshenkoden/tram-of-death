@@ -60,7 +60,7 @@
 | self_sacrifice | 4 (:365) | `WEIGHT_SELF` 1.8 (:366) |
 | echo | 3 (:389) | `WEIGHT_ECHO` 2.6 (:390) |
 | crowd_vs_crowd (запасний) | 1 (:443) | `WEIGHT_FALLBACK` 0.4 (:444) |
-Пропозиція: `TEMPLATE_BALANCE: Record<string, { minStop: number; weight: number }>` в `balance.ts`, шаблони читають з нього.
+Пропозиція (рішення тімліда: ваги в TS): `TEMPLATE_BALANCE: Record<string, { minStop: number; weight: number }>` в `balance.ts`, шаблони читають з нього.
 
 ## 6. Межі натовпів у шаблонах (`templates.ts`)
 | Назва | Знач. | Де | Примітка |
@@ -107,15 +107,14 @@
 ## 9. Нові константи Туману і Розгалуження
 Повні описи й ×2 — у `fog.md` і `branching.md`. Місце: `src/config/balance.ts`, секції `FOG_*`, `BRANCH_*`.
 - Туман: `FOG_CHANCE_BY_STOP = [0,0,0.2,0.3,0.35,0.4]`, `FOG_OUTCOMES_MIN/MAX = 2/3`, `FOG_PCT_STEP = 10`, `FOG_MAX_RATIO = 10`, `FOG_MIN_BEST = 1`, `FOG_RHO_PRIOR = 0.25`, `FOG_RHO_RANGE = [0,1]`, `FOG_LR_RHO = 0.2`, `FOG_REVEAL_MS = 1500`, `FOG_FIT_TOL = 0.10`.
-- Розгалуження: `BRANCH_CHANCE_BY_STOP = [0,0,0,0.25,0.3,0.35]`, `BRANCH_ARROWS_BY_STOP = [0,0,0,2,2,3]`, `BRANCH_THREE_CHANCE = {4: 0.3, 5: 0.5}`, `BRANCH_WEIGHT = 1.6`, `BRANCH_PEEK_SLACK = 1`, `BRANCH_MIN_P = 0.15`, `BRANCH_KAPPA_PRIOR = 0.5`, `BRANCH_LOOKAHEAD_MAX = 1`, `BRANCH_LR_KAPPA = 0.2`, `BRANCH_ARROW_BONUS_MS = 60000`, `BRANCH_ARROW_MS = 90000`, `BRANCH_FIT_TOL = 0.10`.
+- Розгалуження: `BRANCH_CHANCE_BY_STOP = [0,0,0,0.25,0.3,0.35]`, `BRANCH_ARROWS_BY_STOP = [0,0,0,2,3,3]`, `BRANCH_THREE_CHANCE = {4: 0.3, 5: 0.5}`, `BRANCH_WEIGHT = 1.6`, `BRANCH_PEEK_SLACK = 1`, `BRANCH_MIN_P = 0.15`, `BRANCH_KAPPA_PRIOR = 0.5`, `BRANCH_LOOKAHEAD_MAX = 1`, `BRANCH_LR_KAPPA = 0.2`, `BRANCH_ARROW_MS = 90000` (таймер кожної стрілки, загального таймера немає), `BRANCH_FIT_TOL = 0.10`.
 - Спільне: `FOG_BRANCH_MIN_STOP = 5` (разом лише в депо 5), `FOG_BRANCH_CHANCE = 0.25` (частка розгалужень із туманом на останній стрілці).
 
 ## 10. Ліміти для P1 і дублі
 - P1: значення не міняти; після заміни `grep` голих чисел із таблиць 1–7 у `src/gen` порожній.
 - Рядки `generator.ts:65–67` (`rng() < 0.5` для вибору літер колій) — не баланс, лишити.
-- Дубль `1000`: узгодити `MAX_CROWD` зі `STOP_CAP[5]`; `PER_STOP` імпортується в `run.ts:2` і `Ride.ts:4`, шляхи оновити.
+- Дубль `1000`: узгодити `MAX_CROWD` зі `STOP_CAP[5]`; `PER_STOP` імпортується в `run.ts:2` і `src/ui/rideHud.ts`, імпорти оновити на `src/config/balance.ts`.
 
 ## Відкриті питання
-1. Чи виносити таблицю ваг шаблонів у JSON (`src/data`) замість TS? Пропозиція: TS, бо перевірка типів дешевша за валідацію.
-2. `STOP_CAP` має 6 елементів, а депо 5; індекс 0 не використовується. Лишити для сумісності.
-3. Чи калібрувати `FOG_*`/`BRANCH_*` після M1/M2 симуляцією на 200 зернах? Так, значення таблиць початкові.
+1. `STOP_CAP` має 6 елементів, а депо 5; індекс 0 не використовується. Лишити для сумісності.
+2. Чи калібрувати `FOG_*`/`BRANCH_*` після M1/M2 симуляцією на 200 зернах? Так, значення таблиць початкові.
