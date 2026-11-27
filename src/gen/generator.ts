@@ -8,6 +8,31 @@
  * 4. Додає Диспетчера (порада, брехня або просто коментар) і тексти наслідків.
  */
 import { expandGroups } from '../core/options';
+import {
+  COVERAGE_BASE,
+  COVERAGE_DEFAULT_EXPOSURE,
+  COVERAGE_GAIN,
+  DRAFTS_PER_TEMPLATE,
+  HINT_TRUE_CHANCE,
+  LIE_BASE,
+  LIE_MIN_STOP,
+  LIE_PER_STOP,
+  LIE_SPECIFIC_CHANCE,
+  LIE_SPECIFIC_MIN_N,
+  MAX_CROWD,
+  NICE,
+  PAIR_GOAL,
+  PER_STOP,
+  RECENT_WINDOW,
+  REPEAT_LAST_MULT,
+  REPEAT_RECENT_MULT,
+  SPREAD_BASE,
+  SPREAD_MIN,
+  SPREAD_STEP,
+  STOP_CAP,
+  TEMPLATE_ATTEMPTS,
+  TIMER_MS,
+} from '../config/balance';
 import type { ChoiceId, Dilemma, DispatcherLine, Group, Person, TrackId } from '../core/types';
 import { FEATURES, predict, type ModelState, type Situation } from '../model/valueModel';
 import { groupLabels, TRACK_LETTER } from './labels';
@@ -17,11 +42,8 @@ import { crowds, peopleTypes } from './pools';
 import { mulberry32, pick, seedFor, weighted, type Rng } from './rng';
 import { TEMPLATES, type Ctx, type Draft, type Template } from './templates';
 
-export const PER_STOP = 4;
-export const TIMER_MS = 180_000;
-/** Максимальний натовп у кожному депо — ставки ростуть. */
-export const STOP_CAP = [0, 10, 40, 150, 500, 1000];
-export const NICE = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 75, 100, 120, 150, 200, 250, 300, 400, 500, 600, 750, 1000];
+// Константи живуть у config/balance.ts; ре-експорт для сумісності зі старими імпортами.
+export { NICE, PER_STOP, STOP_CAP, TIMER_MS };
 
 export interface GenState {
   seed: number;
@@ -32,14 +54,14 @@ export interface GenState {
 
 /** Наскільки ціль може відхилятися від 50/50: у першому депо легко, далі — майже нічия. */
 export function spreadFor(stop: number): number {
-  return Math.max(0.04, 0.28 - 0.06 * (stop - 1));
+  return Math.max(SPREAD_MIN, SPREAD_BASE - SPREAD_STEP * (stop - 1));
 }
 
 function coverage(t: Template, m: ModelState): number {
-  let bonus = 1;
+  let bonus = COVERAGE_BASE;
   for (const p of t.probes) {
-    const e = p === 'count' ? m.exposure.count : FEATURES.includes(p as never) ? m.exposure[p as keyof typeof m.exposure] : 3;
-    bonus += 0.6 / (1 + e);
+    const e = p === 'count' ? m.exposure.count : FEATURES.includes(p as never) ? m.exposure[p as keyof typeof m.exposure] : COVERAGE_DEFAULT_EXPOSURE;
+    bonus += COVERAGE_GAIN / (1 + e);
   }
   return bonus;
 }
@@ -74,7 +96,7 @@ function finalize(t: Template, draft: Draft, ctx: Ctx, target: number, round: nu
   if (draft.variable) {
     const v = draft.variable;
     const cap = Math.max(STOP_CAP[Math.min(stop, STOP_CAP.length - 1)], v.min);
-    const max = Math.min(v.max, cap, 1000);
+    const max = Math.min(v.max, cap, MAX_CROWD);
     const min = Math.min(v.min, max);
     const seed = Math.floor(rng() * 2 ** 31);
     const all = expandCrowd(v.crowd, max, seed);
@@ -98,7 +120,7 @@ function finalize(t: Template, draft: Draft, ctx: Ctx, target: number, round: nu
   if (!cands.length) return null;
 
   const isPair = !draft.variable && !draft.typedVariable;
-  const goal = isPair ? 0.5 : target;
+  const goal = isPair ? PAIR_GOAL : target;
   let best = cands[0];
   let bestMiss = Infinity;
   for (const c of cands) {
@@ -174,17 +196,17 @@ function makeDispatcher(
   fill: (s: string) => string,
   o: { fixedTrack: TrackId; otherTrack: TrackId; otherReal: boolean; n: number; canDerail: boolean },
 ): DispatcherLine {
-  const lieChance = stop >= 2 ? 0.1 + 0.05 * stop : 0;
+  const lieChance = stop >= LIE_MIN_STOP ? LIE_BASE + LIE_PER_STOP * stop : 0;
   const r = rng();
   if (r < lieChance && o.otherReal) {
     const L = TRACK_LETTER[o.otherTrack];
     const text =
-      o.n >= 4 && rng() < 0.5
+      o.n >= LIE_SPECIFIC_MIN_N && rng() < LIE_SPECIFIC_CHANCE
         ? `На колії ${L} лише двоє, сьомий. Я бачу з камери. Їдь туди.`
         : `На колії ${L} самі манекени з бутіка. Сміливо туди.`;
     return { text, hint: o.otherTrack, truthful: false };
   }
-  if (r < lieChance + 0.45) {
+  if (r < lieChance + HINT_TRUE_CHANCE) {
     const opts: ChoiceId[] = o.canDerail ? ['A', 'B', 'derail'] : ['A', 'B'];
     const hint = pick(rng, opts);
     const text =
@@ -201,21 +223,21 @@ export function generate(st: GenState, stop: number, round: number): Dilemma {
   const rng = mulberry32(seedFor(st.seed, st.index));
   const ctx: Ctx = { rng, stop, index: st.index, model: st.model, memory: st.memory };
   const target = 0.5 + (rng() * 2 - 1) * spreadFor(stop);
-  const recent = st.memory.templates.slice(-3);
+  const recent = st.memory.templates.slice(-RECENT_WINDOW);
   const last = recent[recent.length - 1];
   const avail = TEMPLATES.filter((t) => stop >= t.minStop && (t.maxStop === undefined || stop <= t.maxStop));
   const tried = new Set<string>();
 
   let chosen: Candidate | null = null;
-  for (let attempt = 0; attempt < 6 && !chosen; attempt++) {
+  for (let attempt = 0; attempt < TEMPLATE_ATTEMPTS && !chosen; attempt++) {
     const t = weighted(
       rng,
-      avail.filter((x) => !tried.has(x.id)).map((x) => ({ item: x, w: x.weight * (x.bonus?.(ctx) ?? 1) * (x.id === last ? 0.05 : recent.includes(x.id) ? 0.35 : 1) * coverage(x, st.model) })),
+      avail.filter((x) => !tried.has(x.id)).map((x) => ({ item: x, w: x.weight * (x.bonus?.(ctx) ?? 1) * (x.id === last ? REPEAT_LAST_MULT : recent.includes(x.id) ? REPEAT_RECENT_MULT : 1) * coverage(x, st.model) })),
     );
     if (!t) break;
     tried.add(t.id);
     // кілька чернеток — беремо ту, що найточніше влучає в ціль
-    for (let k = 0; k < 3; k++) {
+    for (let k = 0; k < DRAFTS_PER_TEMPLATE; k++) {
       const draft = t.build(ctx);
       if (!draft) continue;
       const c = finalize(t, draft, ctx, target, round);

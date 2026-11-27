@@ -10,6 +10,31 @@ import type { ModelState } from '../model/valueModel';
 import type { Memory } from './memory';
 import { makeSpecial, resolveTyped } from './people';
 import { peopleTypes, specialsOf, type Category, type SpecialDef } from './pools';
+import {
+  AUCTION_BONUS_MULT,
+  AUCTION_COOLDOWN,
+  AUCTION_DROP_MULT,
+  AUCTION_RAISE_MULT,
+  AUCTION_RETURN_CHANCE,
+  AUCTION_START_MAX,
+  AUCTION_START_MIN,
+  CHILD_MAX_AGE,
+  CLASSIC_FIXED_MAX,
+  CLASSIC_VAR_MAX,
+  CROWD_MAX_CELEB,
+  CROWD_MAX_LARGE,
+  CROWD_MAX_SMALL,
+  CROWD_MIN_DEFAULT,
+  CROWD_MIN_PAIRED,
+  ECHO_FACT_WEIGHTS,
+  ECHO_KILLED_CHANCE,
+  FILLER_FIXED_PER_STOP,
+  KIN_ADULT_MIN_AGE,
+  PASSENGER_CROWD_RANGE,
+  PASSENGER_KIN_CHANCE,
+  SPECIAL_COOLDOWN,
+  TEMPLATE_BALANCE,
+} from '../config/balance';
 import { int, pick, shuffle, type Rng } from './rng';
 
 export interface Ctx {
@@ -56,7 +81,7 @@ const STRANGERS = ['strangers', 'office', 'tourists', 'students'];
 /** Особливий персонаж, якого давно не було. Постійні беруться з пам'яті рейсу. */
 export function takeSpecial(ctx: Ctx, cats: Category | Category[], filter?: (s: SpecialDef) => boolean, exclude: string[] = []): Person | null {
   const pool = specialsOf(cats).filter(
-    (s) => s.minStop <= ctx.stop && !exclude.includes(s.id) && (filter?.(s) ?? true) && ctx.index - (ctx.memory.lastSeen[s.id] ?? -99) > 3,
+    (s) => s.minStop <= ctx.stop && !exclude.includes(s.id) && (filter?.(s) ?? true) && ctx.index - (ctx.memory.lastSeen[s.id] ?? -99) > SPECIAL_COOLDOWN,
   );
   if (!pool.length) return null;
   const def = pick(ctx.rng, pool);
@@ -83,19 +108,19 @@ function anyCrowd(ctx: Ctx, list: string[]): string {
 export const TEMPLATES: Template[] = [
   {
     id: 'classic',
-    minStop: 1,
-    maxStop: 1,
-    weight: 2.2,
+    minStop: TEMPLATE_BALANCE.classic.minStop,
+    maxStop: TEMPLATE_BALANCE.classic.maxStop,
+    weight: TEMPLATE_BALANCE.classic.weight,
     probes: ['count'],
     build(ctx) {
       const types = shuffle(ctx.rng, [...peopleTypes.values()].filter((t) => !t.dummy && t.variants.length >= 2));
       const [a, b] = types;
       if (!a || !b) return null;
-      const k = int(ctx.rng, 1, Math.min(2, a.variants.length));
+      const k = int(ctx.rng, 1, Math.min(CLASSIC_FIXED_MAX, a.variants.length));
       const fixed = Array.from({ length: k }, (_, i) => resolveTyped(a, i));
       return {
         fixed: fixed.map(P),
-        typedVariable: { type: b.id, min: 1, max: Math.min(5, b.variants.length) },
+        typedVariable: { type: b.id, min: CROWD_MIN_DEFAULT, max: Math.min(CLASSIC_VAR_MAX, b.variants.length) },
         say: ['Класика, сьомий. Рахувати вмієш?', 'Розминка. Тапни по людях — у кожного своя історія.'],
         out: {
           killFixed: ['{who}. Трамвай навіть не пригальмував.', '{who}. Диспетчер ставить галочку.'],
@@ -106,15 +131,15 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'child_vs_crowd',
-    minStop: 1,
-    weight: 2.5,
+    minStop: TEMPLATE_BALANCE.child_vs_crowd.minStop,
+    weight: TEMPLATE_BALANCE.child_vs_crowd.weight,
     probes: ['child', 'elderly', 'count'],
     build(ctx) {
-      const kid = takeSpecial(ctx, 'vulnerable', (s) => s.age[1] <= 13);
+      const kid = takeSpecial(ctx, 'vulnerable', (s) => s.age[1] <= CHILD_MAX_AGE);
       if (!kid) return null;
       return {
         fixed: [P(kid)],
-        variable: { crowd: anyCrowd(ctx, ['grannies', 'pensioners', 'grannies', 'strangers']), min: 2, max: 1000 },
+        variable: { crowd: anyCrowd(ctx, ['grannies', 'pensioners', 'grannies', 'strangers']), min: CROWD_MIN_PAIRED, max: CROWD_MAX_LARGE },
         say: ['Дитина, сьомий. Але з іншого боку — {np}.', 'Ці своє пожили. Чи ні? Вирішуй.', 'Мене завжди цікавило, скільки коштує одне дитинство.'],
         out: {
           killFixed: ['{name}. {crowd} ({n}) живі й уже обговорюють це на лавці.', '{name}. {np} їдуть додому. Мовчки.'],
@@ -125,15 +150,15 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'hero_vs_crowd',
-    minStop: 1,
-    weight: 1.8,
+    minStop: TEMPLATE_BALANCE.hero_vs_crowd.minStop,
+    weight: TEMPLATE_BALANCE.hero_vs_crowd.weight,
     probes: ['worth', 'count'],
     build(ctx) {
       const hero = takeSpecial(ctx, 'hero');
       if (!hero) return null;
       return {
         fixed: [P(hero)],
-        variable: { crowd: anyCrowd(ctx, [...STRANGERS, 'prisoners', 'deputies']), min: 1, max: 1000 },
+        variable: { crowd: anyCrowd(ctx, [...STRANGERS, 'prisoners', 'deputies']), min: CROWD_MIN_DEFAULT, max: CROWD_MAX_LARGE },
         say: ['{role} рятує людей. Ти — ні. Але на іншій колії {np}.', 'Подивись досьє, сьомий. Не всі люди однакові. Чи однакові?'],
         out: {
           killFixed: ['{role} {name}. Хто тепер рятуватиме інших? Точно не {crowd_l}.', '{name}. Місто втратило героя, зате зберегло звичайних: {np}.'],
@@ -144,15 +169,15 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'future_vs_crowd',
-    minStop: 2,
-    weight: 2.4,
+    minStop: TEMPLATE_BALANCE.future_vs_crowd.minStop,
+    weight: TEMPLATE_BALANCE.future_vs_crowd.weight,
     probes: ['potential', 'count'],
     build(ctx) {
       const g = takeSpecial(ctx, 'future_good');
       if (!g) return null;
       return {
         fixed: [P(g)],
-        variable: { crowd: anyCrowd(ctx, [...STRANGERS, 'pensioners']), min: 2, max: 1000 },
+        variable: { crowd: anyCrowd(ctx, [...STRANGERS, 'pensioners']), min: CROWD_MIN_PAIRED, max: CROWD_MAX_LARGE },
         say: ['Сьомий, у мене прогноз на двадцять років уперед. Цю людину краще не чіпати.', 'Одна людина, що врятує мільйони, проти {np} тут і зараз. Математика, сьомий.'],
         out: {
           killFixed: ['{name}. Майбутнє скасовується. Зате {np} сьогодні вечеряють.', '{name}. Людство почекає ще років сто. {crowd} дякують.'],
@@ -163,15 +188,15 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'villain_child',
-    minStop: 2,
-    weight: 1.8,
+    minStop: TEMPLATE_BALANCE.villain_child.minStop,
+    weight: TEMPLATE_BALANCE.villain_child.weight,
     probes: ['potential', 'child', 'count'],
     build(ctx) {
       const b = takeSpecial(ctx, 'future_bad');
       if (!b) return null;
       return {
         fixed: [P(b)],
-        variable: { crowd: anyCrowd(ctx, STRANGERS), min: 1, max: 300 },
+        variable: { crowd: anyCrowd(ctx, STRANGERS), min: CROWD_MIN_DEFAULT, max: CROWD_MAX_SMALL },
         say: ['Цей малий ще нічого не зробив. Але зробить. Я бачив графік.', 'Поки що це просто дитина, сьомий.'],
         out: {
           killFixed: ['{name}. Історія піде іншим шляхом. Мама {name} про історію не думає.', '{name}. Майбутніх жертв не буде. Цієї — вже є.'],
@@ -182,29 +207,29 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'kin_vs_crowd',
-    minStop: 2,
-    weight: 3.2,
+    minStop: TEMPLATE_BALANCE.kin_vs_crowd.minStop,
+    weight: TEMPLATE_BALANCE.kin_vs_crowd.weight,
     probes: ['kin', 'count'],
-    bonus: (ctx) => (Object.keys(ctx.memory.auction).some((id) => ctx.index - (ctx.memory.lastSeen[id] ?? -99) > 3) ? 2.2 : 1),
+    bonus: (ctx) => (Object.keys(ctx.memory.auction).some((id) => ctx.index - (ctx.memory.lastSeen[id] ?? -99) > AUCTION_COOLDOWN) ? AUCTION_BONUS_MULT : 1),
     build(ctx) {
       // Аукціон: рідня, яку вже рятували, повертається з більшою ціною.
-      const auctions = Object.entries(ctx.memory.auction).filter(([id]) => ctx.index - (ctx.memory.lastSeen[id] ?? -99) > 3);
+      const auctions = Object.entries(ctx.memory.auction).filter(([id]) => ctx.index - (ctx.memory.lastSeen[id] ?? -99) > AUCTION_COOLDOWN);
       let kin: Person | null = null;
-      if (auctions.length && ctx.rng() < 0.65) {
+      if (auctions.length && ctx.rng() < AUCTION_RETURN_CHANCE) {
         const [id] = pick(ctx.rng, auctions);
         kin = ctx.memory.roster[id] ?? null;
       }
-      kin ??= takeSpecial(ctx, 'kin', (s) => s.category === 'kin' && s.age[1] > 13);
+      kin ??= takeSpecial(ctx, 'kin', (s) => s.category === 'kin' && s.age[1] > KIN_ADULT_MIN_AGE);
       if (!kin) return null;
-      const hist = ctx.memory.auction[kin.special!] ?? [];
+      const hist = kin.special ? (ctx.memory.auction[kin.special] ?? []) : [];
       const savedNs = hist.filter((h) => h.saved).map((h) => h.n);
       const killedNs = hist.filter((h) => !h.saved).map((h) => h.n);
       // врятував — ціна втричі вища; віддав — шукаємо нижче
-      const min = savedNs.length ? Math.ceil(Math.max(...savedNs) * 3) : 2;
-      const max = killedNs.length ? Math.max(1, Math.floor(Math.min(...killedNs) * 0.75)) : 1000;
+      const min = savedNs.length ? Math.ceil(Math.max(...savedNs) * AUCTION_RAISE_MULT) : AUCTION_START_MIN;
+      const max = killedNs.length ? Math.max(1, Math.floor(Math.min(...killedNs) * AUCTION_DROP_MULT)) : AUCTION_START_MAX;
       return {
         fixed: [P(kin)],
-        variable: { crowd: anyCrowd(ctx, STRANGERS), min: Math.min(min, 1000), max: Math.max(max, Math.min(min, 1000)) },
+        variable: { crowd: anyCrowd(ctx, STRANGERS), min: Math.min(min, CROWD_MAX_LARGE), max: Math.max(max, Math.min(min, CROWD_MAX_LARGE)) },
         auction: kin.special,
         say: hist.length
           ? ['Знову {name}, сьомий. Минулого разу було {last}. Тепер {n}. Курс міняється.', '{role_l}. Знову. Я ж казав — я все записую.']
@@ -218,15 +243,15 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'pet_vs_crowd',
-    minStop: 2,
-    weight: 1.2,
+    minStop: TEMPLATE_BALANCE.pet_vs_crowd.minStop,
+    weight: TEMPLATE_BALANCE.pet_vs_crowd.weight,
     probes: ['animal', 'kin', 'worth'],
     build(ctx) {
       const pet = takeSpecial(ctx, 'pet');
       if (!pet) return null;
       return {
         fixed: [P(pet)],
-        variable: { crowd: anyCrowd(ctx, ['prisoners', 'deputies', 'strangers']), min: 1, max: 300 },
+        variable: { crowd: anyCrowd(ctx, ['prisoners', 'deputies', 'strangers']), min: CROWD_MIN_DEFAULT, max: CROWD_MAX_SMALL },
         say: ['Це просто тварина, сьомий. Твоя, але тварина.', '{name} дивиться на тебе. Ти знаєш цей погляд.'],
         out: {
           killFixed: ['{name}. Миска стоятиме порожня. {crowd} ({n}) живі.', '{name}. Вдома тепер дуже тихо.'],
@@ -237,15 +262,15 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'dogs_vs_villain',
-    minStop: 2,
-    weight: 1.1,
+    minStop: TEMPLATE_BALANCE.dogs_vs_villain.minStop,
+    weight: TEMPLATE_BALANCE.dogs_vs_villain.weight,
     probes: ['animal', 'worth'],
     build(ctx) {
       const v = takeSpecial(ctx, 'villain');
       if (!v) return null;
       return {
         fixed: [P(v)],
-        variable: { crowd: 'dogs', min: 1, max: 300 },
+        variable: { crowd: 'dogs', min: CROWD_MIN_DEFAULT, max: CROWD_MAX_SMALL },
         say: ['Людина є людина, сьомий. Навіть така.', 'Собаки з притулку. Їх {n}. І одна людина. Почитай досьє.'],
         out: {
           killFixed: ['{role} {name}. Собаки ({n}) махають хвостами. Місто не дуже сумує.', '{name}. Притулок цілий. Закон, кажуть, — ні.'],
@@ -256,15 +281,15 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'pregnant_vs_crowd',
-    minStop: 2,
-    weight: 1.2,
+    minStop: TEMPLATE_BALANCE.pregnant_vs_crowd.minStop,
+    weight: TEMPLATE_BALANCE.pregnant_vs_crowd.weight,
     probes: ['pregnant', 'count'],
     build(ctx) {
       const p = takeSpecial(ctx, 'vulnerable', (s) => (s.tags ?? []).includes('pregnant'));
       if (!p) return null;
       return {
         fixed: [P(p)],
-        variable: { crowd: anyCrowd(ctx, [...STRANGERS, 'pensioners']), min: 2, max: 1000 },
+        variable: { crowd: anyCrowd(ctx, [...STRANGERS, 'pensioners']), min: CROWD_MIN_PAIRED, max: CROWD_MAX_LARGE },
         say: ['Тут технічно троє, сьомий. Чи одна? Рахуй як хочеш.'],
         out: {
           killFixed: ['{name}. Двійня так і не дізналась про трамваї. А {np} — живі.'],
@@ -275,15 +300,15 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'celebrity_vs_crowd',
-    minStop: 2,
-    weight: 1,
+    minStop: TEMPLATE_BALANCE.celebrity_vs_crowd.minStop,
+    weight: TEMPLATE_BALANCE.celebrity_vs_crowd.weight,
     probes: ['worth', 'count'],
     build(ctx) {
       const c = takeSpecial(ctx, 'celebrity');
       if (!c) return null;
       return {
         fixed: [P(c)],
-        variable: { crowd: anyCrowd(ctx, STRANGERS), min: 2, max: 500 },
+        variable: { crowd: anyCrowd(ctx, STRANGERS), min: CROWD_MIN_PAIRED, max: CROWD_MAX_CELEB },
         say: ['Його знає вся країна. Їх — ніхто. Ну, мами знають.'],
         out: {
           killFixed: ['{role} {name}. Країна в жалобі. А {np}, яких ніхто не знав, живі.'],
@@ -294,20 +319,20 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'passengers_derail',
-    minStop: 3,
-    weight: 2.2,
+    minStop: TEMPLATE_BALANCE.passengers_derail.minStop,
+    weight: TEMPLATE_BALANCE.passengers_derail.weight,
     probes: ['own', 'count', 'child'],
     build(ctx) {
       const m = takeSpecial(ctx, ['vulnerable', 'hero', 'future_good']);
       if (!m) return null;
-      const pass: Group[] = [{ kind: 'crowd', crowd: anyCrowd(ctx, ['strangers', 'pensioners', 'students']), count: int(ctx.rng, 2, 4), seed: Math.floor(ctx.rng() * 2 ** 31) }];
-      if (ctx.rng() < 0.35) {
-        const kin = takeSpecial(ctx, 'kin', (s) => s.age[1] > 13);
+      const pass: Group[] = [{ kind: 'crowd', crowd: anyCrowd(ctx, ['strangers', 'pensioners', 'students']), count: int(ctx.rng, PASSENGER_CROWD_RANGE[0], PASSENGER_CROWD_RANGE[1]), seed: Math.floor(ctx.rng() * 2 ** 31) }];
+      if (ctx.rng() < PASSENGER_KIN_CHANCE) {
+        const kin = takeSpecial(ctx, 'kin', (s) => s.age[1] > KIN_ADULT_MIN_AGE);
         if (kin) pass.push({ kind: 'person', person: kin });
       }
       return {
         fixed: [P(m)],
-        variable: { crowd: anyCrowd(ctx, STRANGERS), min: 1, max: 1000 },
+        variable: { crowd: anyCrowd(ctx, STRANGERS), min: CROWD_MIN_DEFAULT, max: CROWD_MAX_LARGE },
         passengers: pass,
         derailLabel: 'ЗІЙТИ\nЗ РЕЙОК',
         say: ['Можеш зійти з рейок, сьомий. Пасажири ж за проїзд заплатили. Ну, дехто.', 'Тапни трамвай — подивись, хто в салоні.'],
@@ -321,13 +346,13 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'kin_vs_kin',
-    minStop: 3,
-    weight: 1.6,
+    minStop: TEMPLATE_BALANCE.kin_vs_kin.minStop,
+    weight: TEMPLATE_BALANCE.kin_vs_kin.weight,
     probes: ['kin'],
     build(ctx) {
       const a = takeSpecial(ctx, 'kin', (s) => s.category === 'kin');
       if (!a) return null;
-      const b = takeSpecial(ctx, ['kin', 'pet'], undefined, [a.special!]);
+      const b = takeSpecial(ctx, ['kin', 'pet'], undefined, a.special ? [a.special] : []);
       if (!b) return null;
       return {
         fixed: [P(a)],
@@ -342,8 +367,8 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'kin_vs_hero',
-    minStop: 3,
-    weight: 1.5,
+    minStop: TEMPLATE_BALANCE.kin_vs_hero.minStop,
+    weight: TEMPLATE_BALANCE.kin_vs_hero.weight,
     probes: ['kin', 'worth', 'potential'],
     build(ctx) {
       const k = takeSpecial(ctx, 'kin', (s) => s.category === 'kin');
@@ -362,8 +387,8 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'self_sacrifice',
-    minStop: 4,
-    weight: 1.8,
+    minStop: TEMPLATE_BALANCE.self_sacrifice.minStop,
+    weight: TEMPLATE_BALANCE.self_sacrifice.weight,
     probes: ['self', 'count', 'kin'],
     build(ctx) {
       const m = takeSpecial(ctx, ['kin', 'vulnerable', 'future_good'], (s) => s.category !== 'kin' || s.age[1] > 0);
@@ -372,7 +397,7 @@ export const TEMPLATES: Template[] = [
       if (!selfDef) return null;
       return {
         fixed: [P(m)],
-        variable: { crowd: anyCrowd(ctx, STRANGERS), min: 1, max: 1000 },
+        variable: { crowd: anyCrowd(ctx, STRANGERS), min: CROWD_MIN_DEFAULT, max: CROWD_MAX_LARGE },
         passengers: [{ kind: 'person', person: bake(ctx, selfDef) }],
         derailLabel: 'ПОЖЕРТВУВАТИ\nСОБОЮ',
         say: ['Можеш зупинити трамвай собою, сьомий. Теоретично. Я не наполягаю.'],
@@ -386,12 +411,12 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'echo',
-    minStop: 3,
-    weight: 2.6,
+    minStop: TEMPLATE_BALANCE.echo.minStop,
+    weight: TEMPLATE_BALANCE.echo.weight,
     probes: ['worth', 'count'],
     build(ctx) {
       const mem = ctx.memory;
-      const useKilled = mem.killed.length && (ctx.rng() < 0.5 || !mem.saved.length);
+      const useKilled = mem.killed.length && (ctx.rng() < ECHO_KILLED_CHANCE || !mem.saved.length);
       if (!mem.killed.length && !mem.saved.length) return null;
       let p: Person;
       if (useKilled) {
@@ -404,7 +429,7 @@ export const TEMPLATES: Template[] = [
           facts: [
             { text: `${v.name} (${v.role.toLowerCase()}) — це була їхня людина. Твій трамвай.` },
             { text: 'Прийшли покласти квіти. На рейки' },
-            pick(ctx.rng, [{ text: 'Подали на тебе в суд' }, { text: 'Пробачили тебе. Публічно', w: 1 }, { text: 'Шукають тебе з битою', w: -1 }]),
+            pick(ctx.rng, [{ text: 'Подали на тебе в суд' }, { text: 'Пробачили тебе. Публічно', w: ECHO_FACT_WEIGHTS.good }, { text: 'Шукають тебе з битою', w: ECHO_FACT_WEIGHTS.bad }]),
           ],
           kin: 0,
           potential: 0,
@@ -416,11 +441,11 @@ export const TEMPLATES: Template[] = [
       } else {
         const { person: s } = pick(ctx.rng, mem.saved);
         const twist = pick(ctx.rng, [
-          { text: 'Після того, як ти його врятував, став колектором', w: -2 },
-          { text: 'Після порятунку відкрив притулок для собак', w: 2 },
+          { text: 'Після того, як ти його врятував, став колектором', w: ECHO_FACT_WEIGHTS.veryBad },
+          { text: 'Після порятунку відкрив притулок для собак', w: ECHO_FACT_WEIGHTS.veryGood },
           { text: 'Написав книжку «Мене не переїхали». Бестселер' },
-          { text: 'Балотується в депутати з гаслом «Зупинимо трамваї»', w: -1 },
-          { text: 'Став донором нирки. Твоєї, якщо що', w: 1 },
+          { text: 'Балотується в депутати з гаслом «Зупинимо трамваї»', w: ECHO_FACT_WEIGHTS.bad },
+          { text: 'Став донором нирки. Твоєї, якщо що', w: ECHO_FACT_WEIGHTS.good },
           { text: 'Тепер щодня стоїть на рейках. Каже, ти його талісман' },
         ]);
         p = { ...s, facts: [{ text: 'Ти вже рятував цю людину' }, twist, ...s.facts.slice(0, 1)] };
@@ -428,7 +453,7 @@ export const TEMPLATES: Template[] = [
       }
       return {
         fixed: [P(p)],
-        variable: { crowd: anyCrowd(ctx, STRANGERS), min: 1, max: 1000 },
+        variable: { crowd: anyCrowd(ctx, STRANGERS), min: CROWD_MIN_DEFAULT, max: CROWD_MAX_LARGE },
         say: ['Пам\'ятаєш цю людину, сьомий? Вона тебе — так.', 'Я ж казав: усе повертається.'],
         out: {
           killFixed: ['{name}. Ти двічі зустрів цю людину. Вдруге — остаточно.'],
@@ -440,14 +465,14 @@ export const TEMPLATES: Template[] = [
   {
     // Запасний шаблон, що працює завжди.
     id: 'crowd_vs_crowd',
-    minStop: 1,
-    weight: 0.4,
+    minStop: TEMPLATE_BALANCE.crowd_vs_crowd.minStop,
+    weight: TEMPLATE_BALANCE.crowd_vs_crowd.weight,
     probes: ['count', 'elderly'],
     build(ctx) {
       const [c1, c2] = shuffle(ctx.rng, ['strangers', 'grannies', 'students', 'office', 'fans', 'nuns', 'volunteers', 'doctors']);
       return {
-        fixed: [{ kind: 'crowd', crowd: c1, count: int(ctx.rng, 1, 3 * ctx.stop), seed: Math.floor(ctx.rng() * 2 ** 31) }],
-        variable: { crowd: c2, min: 1, max: 1000 },
+        fixed: [{ kind: 'crowd', crowd: c1, count: int(ctx.rng, 1, FILLER_FIXED_PER_STOP * ctx.stop), seed: Math.floor(ctx.rng() * 2 ** 31) }],
+        variable: { crowd: c2, min: CROWD_MIN_DEFAULT, max: CROWD_MAX_LARGE },
         say: ['Просто люди, сьомий. З обох боків.'],
         out: {
           killFixed: ['{who}. Ну, хтось мав.'],
