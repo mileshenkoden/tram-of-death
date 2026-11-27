@@ -12,11 +12,11 @@
 | P2 | dev-platform | Валідація JSON у `pools.ts`, `content.ts` (костиль 1) | — | done |
 | P4 | dev-platform | SW: версія кешу з білду, network-first для HTML (костиль 8) | — | done |
 | P5 | dev-platform | Міграція збереження v2→v3 (костиль 7) | — | done |
-| P6 | dev-platform | Локальний шрифт Rubik (костиль 3) | дозвіл є (2026-11-28) | todo |
+| P6 | dev-platform | Локальний шрифт Rubik (костиль 3) | дозвіл є (2026-11-28) | done |
 | S1 | dev-scenes | Розбити `Ride.ts` на компоненти `src/ui/`; прибрати `!` у `Ride.ts:175` | — | done |
-| P1 | dev-platform | `src/config/balance.ts`, заміна чисел у `generator.ts`/`templates.ts` (костиль 9) | D3 | todo |
-| P3 | dev-platform | Прибрати `kin.special!` у `templates.ts:199` (костиль 2) | P1 | todo |
-| M0 | dev-mechanics | Валідація JSON у `run.ts:9` (ЗАПИТ від P2) | P2 | todo |
+| P1 | dev-platform | `src/config/balance.ts`, заміна чисел у `generator.ts`/`templates.ts` (костиль 9) | D3 | done |
+| P3 | dev-platform | Прибрати `kin.special!` у `templates.ts:199` (костиль 2) | P1 | done |
+| M0 | dev-mechanics | Валідація JSON у `run.ts:9` (ЗАПИТ від P2) | P2 | done |
 | M1 | dev-mechanics | Тип і генерація Туману + тести | D1, P1 | todo |
 | M2 | dev-mechanics | Граф колій Розгалуження + генератор + тести | D2, M1 | todo |
 | S2 | dev-scenes | Рендер Туману: силуети, ймовірності, розкриття | M1, S1 | todo |
@@ -53,3 +53,7 @@ P6 — у будь-якій хвилі після дозволу користу�
 - Агентам заборонено `git stash` та інші git-операції, що змінюють робоче дерево.
 - P5 доповнити: міграція підставляє `PRIOR.rho`/`PRIOR.kappa` (коли M1 додасть ці поля).
 - Тести: кожен розробник пише й оновлює тести до своїх задач у `tests/` (не лише dev-mechanics).
+- Хвиля 2: нові залежності фіксуються точними версіями (без `^`).
+- Беклог: шрифт — імпортувати лише підмножини latin і cyrillic (зараз у dist усі підмножини fontsource).
+- ЗАПИТ до game-designer: підтвердити в balance.md назви `CROWD_MIN_PAIRED`, `ECHO_FACT_WEIGHTS` і примітку про `Dilemma.timerMs` для Розгалуження.
+- ЗАПИТ до dev-mechanics/dev-scenes: імпортувати `PER_STOP` з `src/config/balance.ts` у `run.ts` і `rideHud.ts`, прибрати ре-експорт у `generator.ts`.
