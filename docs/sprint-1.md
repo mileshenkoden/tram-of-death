@@ -6,14 +6,14 @@
 
 | ID | Агент | Задача | Залежить від | Статус |
 |---|---|---|---|---|
-| D1 | game-designer | Специфікація Туману → `docs/design/fog.md` | — | todo |
-| D2 | game-designer | Специфікація Розгалуження → `docs/design/branching.md` | — | todo |
-| D3 | game-designer | Таблиця констант балансу → `docs/design/balance.md` | — | todo |
-| P2 | dev-platform | Валідація JSON у `pools.ts`, `content.ts` (костиль 1) | — | todo |
-| P4 | dev-platform | SW: версія кешу з білду, network-first для HTML (костиль 8) | — | todo |
-| P5 | dev-platform | Міграція збереження v2→v3 (костиль 7) | — | todo |
-| P6 | dev-platform | Локальний шрифт Rubik (костиль 3) | дозвіл на завантаження | todo |
-| S1 | dev-scenes | Розбити `Ride.ts` на компоненти `src/ui/`; прибрати `!` у `Ride.ts:175` | — | todo |
+| D1 | game-designer | Специфікація Туману → `docs/design/fog.md` | — | done |
+| D2 | game-designer | Специфікація Розгалуження → `docs/design/branching.md` | — | done |
+| D3 | game-designer | Таблиця констант балансу → `docs/design/balance.md` | — | done |
+| P2 | dev-platform | Валідація JSON у `pools.ts`, `content.ts` (костиль 1) | — | done |
+| P4 | dev-platform | SW: версія кешу з білду, network-first для HTML (костиль 8) | — | done |
+| P5 | dev-platform | Міграція збереження v2→v3 (костиль 7) | — | done |
+| P6 | dev-platform | Локальний шрифт Rubik (костиль 3) | дозвіл є (2026-11-28) | todo |
+| S1 | dev-scenes | Розбити `Ride.ts` на компоненти `src/ui/`; прибрати `!` у `Ride.ts:175` | — | done |
 | P1 | dev-platform | `src/config/balance.ts`, заміна чисел у `generator.ts`/`templates.ts` (костиль 9) | D3 | todo |
 | P3 | dev-platform | Прибрати `kin.special!` у `templates.ts:199` (костиль 2) | P1 | todo |
 | M0 | dev-mechanics | Валідація JSON у `run.ts:9` (ЗАПИТ від P2) | P2 | todo |
@@ -42,3 +42,14 @@ P6 — у будь-якій хвилі після дозволу користу�
 - **S1:** `Ride.ts` ≤ 200 рядків; поведінка не змінилась (чек-лист у звіті); кожен компонент ≤ 150 рядків.
 - **M1/M2:** детермінізм від зерна (тест); на 200 зернах вибір не очевидний для моделі (різниця в межах `spreadFor`); ядро без Phaser.
 - **S2/S3:** працює тапом на ширині 360 px; цілі ≥ 44 px; ядро не змінене.
+
+## Рішення (2026-11-28)
+- Профіль: дві нові шкали «Азарт» (`rho`) і «Передбачливість» (`kappa`), радар — 10 шкал. `src/profile/scales.ts` — зона dev-mechanics (M1/M2).
+- Відсотки в Тумані завжди правдиві, навіть коли Диспетчер бреше.
+- Передумати між стрілками Розгалуження не можна.
+- «Жалості» (обмеження поспіль невдалих кидків) немає.
+- Ваги шаблонів лишаються в TS.
+- `@types/node`: дозволено `npm i -D @types/node`, заглушку `src/config/node-shim.d.ts` видалити (dev-platform, хвиля 2, разом із P6).
+- Агентам заборонено `git stash` та інші git-операції, що змінюють робоче дерево.
+- P5 доповнити: міграція підставляє `PRIOR.rho`/`PRIOR.kappa` (коли M1 додасть ці поля).
+- Тести: кожен розробник пише й оновлює тести до своїх задач у `tests/` (не лише dev-mechanics).
