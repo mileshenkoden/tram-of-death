@@ -1,2 +1,5 @@
 node_modules
 dist
+.claude/budget.json
+.claude/budget.json.tmp
+.claude/settings.local.json
