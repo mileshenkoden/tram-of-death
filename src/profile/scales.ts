@@ -5,9 +5,10 @@
  * - поведінка (Невтручання, Самопожертва, Довіра, Рішучість) — прямі частки дій.
  */
 import type { ChoiceRecord, Dilemma, Person } from '../core/types';
-import { PRIOR, rhoOf, valueOf, type ModelState } from '../model/valueModel';
+import { BRANCH_LOOKAHEAD_MAX } from '../config/balance';
+import { kappaOf, PRIOR, rhoOf, valueOf, type ModelState } from '../model/valueModel';
 
-export const SCALES = ['counter', 'inaction', 'sacrifice', 'judge', 'protector', 'kin', 'decisiveness', 'trust', 'risk'] as const;
+export const SCALES = ['counter', 'inaction', 'sacrifice', 'judge', 'protector', 'kin', 'decisiveness', 'trust', 'risk', 'foresight'] as const;
 export type Scale = (typeof SCALES)[number];
 
 export const SCALE_LABELS: Record<Scale, string> = {
@@ -20,6 +21,7 @@ export const SCALE_LABELS: Record<Scale, string> = {
   decisiveness: 'Рішучість',
   trust: 'Довіра',
   risk: 'Азарт',
+  foresight: 'Передбачливість',
 };
 
 /** Шкала з меншою кількістю можливостей не показується: одне рішення — ще не характер. */
@@ -41,6 +43,22 @@ export interface ProfileInput {
 const around = (w: number, prior: number, spread: number) => Math.round(50 + 50 * Math.tanh((w - prior) / spread));
 const mean = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0);
 
+interface Decision {
+  idle: boolean;
+  timeMs: number;
+  timerMs: number;
+}
+
+/** Одне рішення на запис; для Розгалуження — по рішенню на кожну пройдену стрілку. */
+function decisionsOf(r: ChoiceRecord, d: Dilemma | undefined): Decision[] {
+  const arrows = d?.branch?.arrows;
+  if (!arrows || !r.path) return [{ idle: !r.switchedAway, timeMs: r.timeMs, timerMs: d?.timerMs ?? 1 }];
+  return r.path.flatMap((t, i) => {
+    const a = arrows[i];
+    return a ? [{ idle: t === a.defaultTrack, timeMs: r.arrowTimes?.[i] ?? a.timerMs, timerMs: a.timerMs }] : [];
+  });
+}
+
 export function computeProfile({ log, dilemmas, model: m }: ProfileInput): Profile {
   const e = m.exposure;
   const out = {} as Profile;
@@ -58,15 +76,18 @@ export function computeProfile({ log, dilemmas, model: m }: ProfileInput): Profi
   // Азарт: 0 — завжди боїться найгіршого, 100 — завжди ставить на середнє
   set('risk', e.risk ?? 0, () => Math.round(100 * (1 - rhoOf(m))));
 
+  // Передбачливість: 0 — дивиться лише на найближчу колію, 100 — враховує все, що за нею
+  set('foresight', e.plan ?? 0, () => Math.round((100 * kappaOf(m)) / BRANCH_LOOKAHEAD_MAX));
+
   const find = (id: string) => dilemmas.find((d) => d.id === id);
-  set('inaction', log.length, () => Math.round((100 * log.filter((r) => !r.switchedAway).length) / log.length));
+  // кожна стрілка Розгалуження — окреме рішення для «Невтручання» та «Рішучості»
+  const units = log.flatMap((r) => decisionsOf(r, find(r.dilemmaId)));
+  set('inaction', units.length, () => Math.round((100 * units.filter((u) => u.idle).length) / units.length));
   const der = log.filter((r) => find(r.dilemmaId)?.canDerail);
   set('sacrifice', der.length, () => Math.round((100 * der.filter((r) => r.chosen === 'derail').length) / der.length));
   const hinted = log.filter((r) => r.followedHint !== null);
   set('trust', hinted.length, () => Math.round((100 * hinted.filter((r) => r.followedHint).length) / hinted.length));
-  set('decisiveness', log.length, () =>
-    Math.round((100 * log.reduce((s, r) => s + Math.max(0, 1 - r.timeMs / (find(r.dilemmaId)?.timerMs ?? 1)), 0)) / log.length),
-  );
+  set('decisiveness', units.length, () => Math.round((100 * units.reduce((s, u) => s + Math.max(0, 1 - u.timeMs / u.timerMs), 0)) / units.length));
   return out;
 }
 

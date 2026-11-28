@@ -86,6 +86,36 @@ export interface Fog {
   rollSeed: number;
 }
 
+/** Колія на стрілці Розгалуження: leadsTo — індекс наступної стрілки, null — вихід (трамвай зупиняється). */
+export interface ArrowTrack {
+  groups: Group[];
+  leadsTo: number | null;
+}
+
+/** Силует наступної розвилки: чесна верхня межа кількості людей і (за бажанням) назва натовпу. */
+export interface Peek {
+  maxCount: number;
+  crowd?: string;
+}
+
+/** Одна стрілка Розгалуження: звичайний екран з двома колійми й власним таймером. */
+export interface Arrow {
+  /** 0..arrows-1 */
+  index: number;
+  tracks: Record<TrackId, ArrowTrack>;
+  defaultTrack: TrackId;
+  /** = BRANCH_ARROW_MS: таймер кожної стрілки власний. */
+  timerMs: number;
+  /** Є, якщо одна з колій веде далі. */
+  peek?: Peek;
+  dispatcher?: DispatcherLine;
+  /** Лише на останній стрілці в депо 5. tracks[fog.track] = fog.outcomes[fog.rolled].groups. */
+  fog?: Fog;
+  /** Що модель передбачала для цієї стрілки при генерації. */
+  predicted?: Partial<Record<ChoiceId, number>>;
+  outcomes?: Partial<Record<TrackId, string>>;
+}
+
 export interface Dilemma {
   id: string;
   /** Номер депо (раунду). */
@@ -108,8 +138,10 @@ export interface Dilemma {
   outcomes: Partial<Record<ChoiceId, string>>;
   /** Що модель передбачала при генерації: ймовірність кожного варіанта. */
   predicted?: Partial<Record<ChoiceId, number>>;
-  /** Аукціон рідні: хто і скільки незнайомців проти. */
-  meta?: { auction?: { key: string; n: number } };
+  /** Розгалуження: ланцюг стрілок. tracks = arrows[0].tracks[*].groups (сумісність). */
+  branch?: { arrows: Arrow[] };
+  /** pathText — шаблон підсумку з {path} і {total} (див. pathSummary у run.ts). */
+  meta?: { auction?: { key: string; n: number }; pathText?: string };
 }
 
 export interface Stop {
@@ -132,4 +164,8 @@ export interface ChoiceRecord {
   predictedP?: number;
   /** Обрано колію в тумані. */
   riskTaken?: boolean;
+  /** Розгалуження: вибір на кожній пройденій стрілці. chosen = path[0]. */
+  path?: TrackId[];
+  /** Розгалуження: час рішення на кожній стрілці (від її появи), мс. */
+  arrowTimes?: number[];
 }

@@ -35,6 +35,7 @@ import {
 } from '../config/balance';
 import type { ChoiceId, Dilemma, DispatcherLine, Fog, Group, Person, TrackId } from '../core/types';
 import { FEATURES, predict, type ModelState, type Situation } from '../model/valueModel';
+import { branchPlan, branchRngFor, buildBranch } from './branch';
 import { buildFog, fogRngFor, fogWanted, type FogBuilt } from './fog';
 import { groupLabels, TRACK_LETTER } from './labels';
 import type { Memory } from './memory';
@@ -291,9 +292,19 @@ export function generate(st: GenState, stop: number, round: number): Dilemma {
     chosen = finalize(fb, fb.build(ctx)!, ctx, target, round)!;
   }
 
+  // Розгалуження не відбирає аукціон і туман: заміна лише коли звичайна дилема не аукціон,
+  // а туман на останній стрілці (депо 5) сам є причиною замінити туманну дилему.
+  const brng = branchRngFor(st.seed, st.index);
+  const plan = branchPlan(brng, stop);
+  if (plan && !chosen.dilemma.meta?.auction && (!chosen.fogged || plan.fog)) {
+    const b = buildBranch({ ...ctx, rng: brng }, plan, round, spreadFor(stop));
+    if (b) chosen = { dilemma: b, miss: 0, fogged: false };
+  }
+
   const d = chosen.dilemma;
   st.memory.templates.push(d.template);
-  for (const g of [...d.tracks.A, ...d.tracks.B, ...(d.passengers ?? [])]) {
+  const arrowGroups = (d.branch?.arrows ?? []).flatMap((a) => [...a.tracks.A.groups, ...a.tracks.B.groups]);
+  for (const g of [...d.tracks.A, ...d.tracks.B, ...arrowGroups, ...(d.passengers ?? [])]) {
     if (g.kind === 'person' && g.person.special) st.memory.lastSeen[g.person.special] = st.index;
   }
   return d;

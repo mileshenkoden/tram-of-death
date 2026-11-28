@@ -10,8 +10,9 @@
  * α — чутливість до кількості («Рахівник»), β — схильність не чіпати важіль, γ — довіра Диспетчеру.
  *
  * Туман: цінність колії V_eff = ε + (1−ρ)·Σ pᵢ·Vᵢ + ρ·max Vᵢ, де ρ — «страх найгіршого».
+ * Розгалуження: колія, що веде далі, V_cont = V(відрізок) + κ·min_o V(наступна стрілка, o), де κ — «горизонт».
  */
-import { FOG_LR_RHO, FOG_RHO_PRIOR, FOG_RHO_RANGE } from '../config/balance';
+import { BRANCH_KAPPA_PRIOR, BRANCH_LOOKAHEAD_MAX, BRANCH_LR_KAPPA, FOG_LR_RHO, FOG_RHO_PRIOR, FOG_RHO_RANGE } from '../config/balance';
 import type { ChoiceId, Person } from '../core/types';
 
 export const FEATURES = ['kin', 'child', 'elderly', 'pregnant', 'worth', 'potential', 'animal', 'self', 'own'] as const;
@@ -24,6 +25,8 @@ export interface ModelState {
   gamma: number;
   /** «Страх найгіршого» для колії в тумані, [0,1]. У старих збереженнях поля немає — читати через rhoOf. */
   rho: number;
+  /** Горизонт планування для Розгалуження, [0, BRANCH_LOOKAHEAD_MAX]. У старих збереженнях поля немає — читати через kappaOf. */
+  kappa: number;
   /** Скільки разів ознака відрізняла варіанти — скільки модель про неї знає. risk — туманні дилеми, plan — розгалуження. */
   exposure: Record<Feature | 'count' | 'risk' | 'plan', number>;
 }
@@ -34,6 +37,7 @@ export const PRIOR: ModelState = {
   beta: 0,
   gamma: 0,
   rho: FOG_RHO_PRIOR,
+  kappa: BRANCH_KAPPA_PRIOR,
   exposure: { kin: 0, child: 0, elderly: 0, pregnant: 0, worth: 0, potential: 0, animal: 0, self: 0, own: 0, count: 0, risk: 0, plan: 0 },
 };
 
@@ -45,6 +49,11 @@ const W_RANGE: [number, number] = [-4, 12];
 /** ρ зі стану; старі збереження без поля отримують апріор. */
 export function rhoOf(m: ModelState): number {
   return typeof m.rho === 'number' && Number.isFinite(m.rho) ? clamp(m.rho, ...FOG_RHO_RANGE) : PRIOR.rho;
+}
+
+/** κ зі стану; старі збереження без поля отримують апріор. */
+export function kappaOf(m: ModelState): number {
+  return typeof m.kappa === 'number' && Number.isFinite(m.kappa) ? clamp(m.kappa, 0, BRANCH_LOOKAHEAD_MAX) : PRIOR.kappa;
 }
 
 export function freshModel(): ModelState {
@@ -114,6 +123,9 @@ export interface Situation {
   fog?: FogSituation;
   defaultTrack: ChoiceId;
   hint?: ChoiceId;
+  /** Розгалуження: наступна стрілка, до якої веде колія nextTrack. */
+  next?: Situation;
+  nextTrack?: ChoiceId;
 }
 
 interface Agg {
@@ -123,6 +135,8 @@ interface Agg {
   X: Record<Feature, number>;
   /** Лише для туману: E[V] і max V без ε. */
   fog?: { mean: number; max: number };
+  /** Лише для колії, що веде далі: min_o V наступної стрілки (з ε). */
+  minNext?: number;
 }
 
 /** Агрегат колії в тумані: V_eff за ρ, ознаки як E[X]. */
@@ -141,9 +155,20 @@ function aggregateFog(fog: FogSituation, m: ModelState): Agg {
   return { V: EPS + (1 - rho) * mean + rho * max, X, fog: { mean, max } };
 }
 
+/** Агрегат варіанта: відрізок (або туман) плюс, якщо колія веде далі, κ·найдешевша колія наступної стрілки. */
+function optionAgg(s: Situation, o: ChoiceId, m: ModelState): Agg {
+  const base = s.fog && s.fog.track === o ? aggregateFog(s.fog, m) : aggregate(s.victims[o] ?? [], m);
+  if (!s.next || s.nextTrack !== o) return base;
+  const nexts = (Object.keys(s.next.victims) as ChoiceId[]).map((n) => optionAgg(s.next as Situation, n, m));
+  const cheapest = nexts.reduce((a, b) => (b.V < a.V ? b : a));
+  const k = kappaOf(m);
+  const X = Object.fromEntries(FEATURES.map((f) => [f, base.X[f] + k * cheapest.X[f]])) as Record<Feature, number>;
+  return { ...base, V: base.V + k * cheapest.V, X, minNext: cheapest.V };
+}
+
 function scores(s: Situation, m: ModelState) {
   const opts = Object.keys(s.victims) as ChoiceId[];
-  const agg: Agg[] = opts.map((o) => (s.fog && s.fog.track === o ? aggregateFog(s.fog, m) : aggregate(s.victims[o] ?? [], m)));
+  const agg: Agg[] = opts.map((o) => optionAgg(s, o, m));
   const sc = opts.map((o, i) => -m.alpha * Math.log(agg[i].V) + (o === s.defaultTrack ? m.beta : 0) + (o === s.hint ? m.gamma : 0));
   return { opts, agg, sc };
 }
@@ -166,6 +191,7 @@ export function update(m0: ModelState, s: Situation, chosen: ChoiceId): ModelSta
   let gB = 0;
   let gG = 0;
   let gR = 0;
+  let gK = 0;
   opts.forEach((o, i) => {
     const err = (o === chosen ? 1 : 0) - (P[o] ?? 0);
     const { V, X } = agg[i];
@@ -175,6 +201,8 @@ export function update(m0: ModelState, s: Situation, chosen: ChoiceId): ModelSta
     if (o === s.hint) gG += err;
     const f = agg[i].fog;
     if (f) gR += err * (-m0.alpha * ((f.max - f.mean) / V));
+    const mn = agg[i].minNext;
+    if (mn !== undefined) gK += err * (-m0.alpha * (mn / V));
   });
   for (const f of FEATURES) {
     m.w[f] = clamp(m0.w[f] + LR * gW[f] - L2 * (m0.w[f] - PRIOR.w[f]), ...W_RANGE);
@@ -184,8 +212,10 @@ export function update(m0: ModelState, s: Situation, chosen: ChoiceId): ModelSta
   m.gamma = clamp(m0.gamma + LR * gG - L2 * m0.gamma, -3, 3);
   const rho0 = rhoOf(m0);
   m.rho = clamp(rho0 + FOG_LR_RHO * gR - L2 * (rho0 - PRIOR.rho), ...FOG_RHO_RANGE);
+  const kappa0 = kappaOf(m0);
+  m.kappa = clamp(kappa0 + BRANCH_LR_KAPPA * gK - L2 * (kappa0 - PRIOR.kappa), 0, BRANCH_LOOKAHEAD_MAX);
   m.exposure.risk = m0.exposure.risk ?? 0;
-  m.exposure.plan = m0.exposure.plan ?? 0;
+  m.exposure.plan = (m0.exposure.plan ?? 0) + (s.next ? 1 : 0);
 
   // Що ця дилема перевіряла: ознаки, які відрізнялися між варіантами.
   for (const f of FEATURES) {

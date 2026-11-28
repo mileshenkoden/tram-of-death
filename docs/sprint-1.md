@@ -18,8 +18,8 @@
 | P3 | dev-platform | Прибрати `kin.special!` у `templates.ts:199` (костиль 2) | P1 | done |
 | M0 | dev-mechanics | Валідація JSON у `run.ts:9` (ЗАПИТ від P2) | P2 | done |
 | M1 | dev-mechanics | Тип і генерація Туману + тести | D1, P1 | done |
-| M2 | dev-mechanics | Граф колій Розгалуження + генератор + тести | D2, M1 | todo |
-| S2 | dev-scenes | Рендер Туману: силуети, ймовірності, розкриття | M1, S1 | todo |
+| M2 | dev-mechanics | Граф колій Розгалуження + генератор + тести | D2, M1 | done |
+| S2 | dev-scenes | Рендер Туману: силуети, ймовірності, розкриття | M1, S1 | done |
 | S3 | dev-scenes | UI Розгалуження: стрілки, перемикання | M2, S2 | todo |
 
 ## Хвилі
@@ -57,3 +57,9 @@ P6 — у будь-якій хвилі після дозволу користу�
 - Беклог: шрифт — імпортувати лише підмножини latin і cyrillic (зараз у dist усі підмножини fontsource).
 - ЗАПИТ до game-designer: підтвердити в balance.md назви `CROWD_MIN_PAIRED`, `ECHO_FACT_WEIGHTS` і примітку про `Dilemma.timerMs` для Розгалуження.
 - ЗАПИТ до dev-mechanics/dev-scenes: імпортувати `PER_STOP` з `src/config/balance.ts` у `run.ts` і `rideHud.ts`, прибрати ре-експорт у `generator.ts`.
+- S2: «добре» в тумані = у випалому сценарії не більше людей, ніж у найменшому (тлумачення dev-scenes, прийнято тімлідом).
+- Беклог S3: «Їх було 1.» — відмінювання числівника в outcomePanel.ts; тести для сцен (немає жодного).
+- Питання на рев'ю M2: чи не підказує текст Диспетчера в тумані (`d.dispatcher.text`), який сценарій випав.
+- M2: реальна частота розгалужень нижча за BRANCH_CHANCE_BY_STOP (аукціон > туман > розгалуження). Прийнято; game-designer фіксує це в balance.md.
+- Беклог dev-platform: прибрати невикористану BRANCH_WEIGHT (balance.ts:155) або game-designer правит правило 3 branching.md; isDilemma у save.ts не перевіряє поле branch.
+- Для S3: «до N» у peek — максимум на одній колії наступної стрілки, підпис має це казати («до N на колії»); Arrow.tracks[fog.track] і Arrow.outcomes[fog.track] до розкриття не читати.

@@ -8,6 +8,7 @@ import { generate, PER_STOP, spreadFor } from '../src/gen/generator';
 import { freshMemory } from '../src/gen/memory';
 import { expandCrowd } from '../src/gen/people';
 import { freshModel, predict, update, valueOf } from '../src/model/valueModel';
+import { BRANCH_ARROW_MS } from '../src/config/balance';
 import { situationOf } from '../src/core/run';
 
 type Policy = (d: Dilemma) => ChoiceId;
@@ -59,7 +60,7 @@ describe('generator', () => {
       expect(d.tracks.A.length + d.tracks.B.length).toBeGreaterThan(0);
       for (const o of optionsOf(d)) expect(d.outcomes[o], `${d.template} ${o}`).toBeTruthy();
       for (const o of optionsOf(d)) expect(d.outcomes[o]).not.toMatch(/\{\w+\}/);
-      expect(d.timerMs).toBe(180_000);
+      expect(d.timerMs).toBe(d.branch ? BRANCH_ARROW_MS : 180_000);
       if (d.dispatcher?.hint) expect(optionsOf(d)).toContain(d.dispatcher.hint);
     }
   });
