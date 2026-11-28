@@ -1,4 +1,5 @@
 import { arrayOf, isNum, isRecord, isStr, isStrArray } from '../config/guards';
+import { FOG_RHO_PRIOR } from '../config/balance';
 import type { Memory } from '../gen/memory';
 import type { ModelState } from '../model/valueModel';
 import type { RunState } from './run';
@@ -27,12 +28,19 @@ const isMemory = (x: unknown): x is Memory =>
   isRecord(x) && isRecord(x.roster) && isRecord(x.lastSeen) && isStrArray(x.templates) && Array.isArray(x.saved) &&
   Array.isArray(x.killed) && isRecord(x.auction) && isRecord(x.seen);
 
+/** Доповнює модель полями «Туману», яких немає в старих збереженнях (v2, v3 до M1). */
+function withFogFields(m: ModelState): ModelState {
+  const risk = isNum(m.exposure.risk) ? m.exposure.risk : 0;
+  const plan = isNum(m.exposure.plan) ? m.exposure.plan : 0;
+  return { ...m, rho: isNum(m.rho) ? m.rho : FOG_RHO_PRIOR, exposure: { ...m.exposure, risk, plan } };
+}
+
 /** Збирає RunState з уже піднятого до поточної версії запису; битий — null. */
 function toRunState(x: Record<string, unknown>): RunState | null {
   const { seed, index, dilemmas, log, model, memory } = x;
   if (x.v !== CURRENT_SAVE_VERSION || !isNum(seed) || !isNum(index)) return null;
   if (!arrayOf(isDilemma)(dilemmas) || !arrayOf(isChoiceRecord)(log) || !isModel(model) || !isMemory(memory)) return null;
-  return { v: CURRENT_SAVE_VERSION, seed, index, dilemmas, log, model, memory };
+  return { v: CURRENT_SAVE_VERSION, seed, index, dilemmas, log, model: withFogFields(model), memory };
 }
 
 /** Приводить довільне збереження до поточної версії. Невідомий або битий формат — null. */

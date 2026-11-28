@@ -39,6 +39,8 @@ import { int, pick, shuffle, type Rng } from './rng';
 
 export interface Ctx {
   rng: Rng;
+  /** Зерно рейсу: від нього беруться окремі потоки (туман). */
+  seed: number;
   stop: number;
   index: number;
   model: ModelState;

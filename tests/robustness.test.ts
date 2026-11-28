@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FOG_RHO_PRIOR } from '../src/config/balance';
 import { filterValid } from '../src/config/guards';
 import { isCrowdDef, isNamePools, isPersonType, isSpecialDef } from '../src/gen/pools';
 import { CURRENT_SAVE_VERSION, migrate } from '../src/core/save';
@@ -59,6 +60,23 @@ describe('міграція збереження', () => {
     expect(m?.dilemmas).toEqual(run.state.dilemmas);
     expect(m?.model).toEqual(run.state.model);
     expect(m?.memory).toEqual(run.state.memory);
+  });
+
+  it.each([2, 3])('v%i без rho/risk/plan отримує апріор і нулі, рейс не втрачено', (v) => {
+    const run = playedRun();
+    const raw = JSON.parse(JSON.stringify({ ...run.state, v }));
+    delete raw.model.rho;
+    delete raw.model.exposure.risk;
+    delete raw.model.exposure.plan;
+    const m = migrate(raw);
+    expect(m).not.toBeNull();
+    expect(m?.model.rho).toBe(FOG_RHO_PRIOR);
+    expect(m?.model.exposure.risk).toBe(0);
+    expect(m?.model.exposure.plan).toBe(0);
+    expect(m?.model.w).toEqual(run.state.model.w);
+    expect(m?.index).toBe(run.state.index);
+    expect(m?.log).toEqual(run.state.log);
+    expect(m?.dilemmas).toEqual(run.state.dilemmas);
   });
 
   it('биті та майбутні збереження дають null', () => {

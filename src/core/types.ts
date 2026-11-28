@@ -68,6 +68,24 @@ export interface DispatcherLine {
   truthful?: boolean;
 }
 
+/** Один можливий сценарій колії в тумані. pct: 10..90, крок 10. */
+export interface FogOutcome {
+  pct: number;
+  groups: Group[];
+}
+
+/** Колія в тумані: гравець бачить відсотки, а реальний сценарій кинуто при генерації. */
+export interface Fog {
+  /** Колія в тумані. */
+  track: TrackId;
+  /** 2..FOG_OUTCOMES_MAX сценаріїв, Σpct = 100, за pct спадно. */
+  outcomes: FogOutcome[];
+  /** Індекс сценарію, що збувся. */
+  rolled: number;
+  /** Зерно кидка (для тестів). */
+  rollSeed: number;
+}
+
 export interface Dilemma {
   id: string;
   /** Номер депо (раунду). */
@@ -78,7 +96,9 @@ export interface Dilemma {
   timerMs: number;
   /** Колія, куди їде трамвай, якщо гравець нічого не робить. */
   defaultTrack: TrackId;
+  /** tracks[fog.track] = fog.outcomes[fog.rolled].groups. UI до розкриття бере fog.outcomes. */
   tracks: Record<TrackId, Group[]>;
+  fog?: Fog;
   /** Хто гине при сходженні з рейок. */
   passengers?: Group[];
   canDerail?: boolean;
@@ -110,4 +130,6 @@ export interface ChoiceRecord {
   followedHint: boolean | null;
   /** Ймовірність, яку модель давала обраному варіанту до рішення. */
   predictedP?: number;
+  /** Обрано колію в тумані. */
+  riskTaken?: boolean;
 }

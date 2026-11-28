@@ -31,7 +31,7 @@ export function loadArchetypes(raw: unknown): ArchetypeData {
   };
   return {
     rules,
-    fallback: { kin: pick('kin'), counter: pick('counter'), inaction: pick('inaction'), sacrifice: pick('sacrifice'), judge: pick('judge'), protector: pick('protector'), decisiveness: pick('decisiveness'), trust: pick('trust') },
+    fallback: { kin: pick('kin'), counter: pick('counter'), inaction: pick('inaction'), sacrifice: pick('sacrifice'), judge: pick('judge'), protector: pick('protector'), decisiveness: pick('decisiveness'), trust: pick('trust'), risk: pick('risk') },
     unknown,
   };
 }

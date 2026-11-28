@@ -5,9 +5,9 @@
  * - поведінка (Невтручання, Самопожертва, Довіра, Рішучість) — прямі частки дій.
  */
 import type { ChoiceRecord, Dilemma, Person } from '../core/types';
-import { PRIOR, valueOf, type ModelState } from '../model/valueModel';
+import { PRIOR, rhoOf, valueOf, type ModelState } from '../model/valueModel';
 
-export const SCALES = ['counter', 'inaction', 'sacrifice', 'judge', 'protector', 'kin', 'decisiveness', 'trust'] as const;
+export const SCALES = ['counter', 'inaction', 'sacrifice', 'judge', 'protector', 'kin', 'decisiveness', 'trust', 'risk'] as const;
 export type Scale = (typeof SCALES)[number];
 
 export const SCALE_LABELS: Record<Scale, string> = {
@@ -19,6 +19,7 @@ export const SCALE_LABELS: Record<Scale, string> = {
   kin: 'Свої',
   decisiveness: 'Рішучість',
   trust: 'Довіра',
+  risk: 'Азарт',
 };
 
 /** Шкала з меншою кількістю можливостей не показується: одне рішення — ще не характер. */
@@ -53,6 +54,9 @@ export function computeProfile({ log, dilemmas, model: m }: ProfileInput): Profi
   set('judge', e.worth + e.potential, () =>
     mean([...(e.worth ? [around(m.w.worth, PRIOR.w.worth, 0.5)] : []), ...(e.potential ? [around(m.w.potential, PRIOR.w.potential, 0.6)] : [])]),
   );
+
+  // Азарт: 0 — завжди боїться найгіршого, 100 — завжди ставить на середнє
+  set('risk', e.risk ?? 0, () => Math.round(100 * (1 - rhoOf(m))));
 
   const find = (id: string) => dilemmas.find((d) => d.id === id);
   set('inaction', log.length, () => Math.round((100 * log.filter((r) => !r.switchedAway).length) / log.length));

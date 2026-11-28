@@ -33,8 +33,9 @@ import {
   TEMPLATE_ATTEMPTS,
   TIMER_MS,
 } from '../config/balance';
-import type { ChoiceId, Dilemma, DispatcherLine, Group, Person, TrackId } from '../core/types';
+import type { ChoiceId, Dilemma, DispatcherLine, Fog, Group, Person, TrackId } from '../core/types';
 import { FEATURES, predict, type ModelState, type Situation } from '../model/valueModel';
+import { buildFog, fogRngFor, fogWanted, type FogBuilt } from './fog';
 import { groupLabels, TRACK_LETTER } from './labels';
 import type { Memory } from './memory';
 import { expandCrowd, resolveTyped } from './people';
@@ -69,6 +70,12 @@ function coverage(t: Template, m: ModelState): number {
 interface Candidate {
   dilemma: Dilemma;
   miss: number;
+  fogged: boolean;
+}
+
+/** Туман можливий лише на чернетці з натовпом, без третього варіанта й аукціону. */
+function fogAllowed(draft: Draft): boolean {
+  return !!draft.variable && !draft.passengers?.length && !draft.auction;
 }
 
 const firstPerson = (groups: Group[]): Person | undefined => groups.find((g) => g.kind === 'person')?.person as Person | undefined;
@@ -93,6 +100,7 @@ function finalize(t: Template, draft: Draft, ctx: Ctx, target: number, round: nu
 
   let cands: { n: number; persons: Person[]; groups: Group[] }[] = [];
   let crowdLabel = '';
+  let crowdInfo: { seed: number; min: number; max: number } | undefined;
   if (draft.variable) {
     const v = draft.variable;
     const cap = Math.max(STOP_CAP[Math.min(stop, STOP_CAP.length - 1)], v.min);
@@ -102,6 +110,7 @@ function finalize(t: Template, draft: Draft, ctx: Ctx, target: number, round: nu
     const all = expandCrowd(v.crowd, max, seed);
     let ns = NICE.filter((n) => n >= min && n <= max);
     if (!ns.length) ns = [max];
+    crowdInfo = { seed, min, max };
     cands = ns.map((n) => ({ n, persons: all.slice(0, n), groups: [{ kind: 'crowd', crowd: v.crowd, count: n, seed } as Group] }));
     crowdLabel = v.crowd;
   } else if (draft.typedVariable) {
@@ -133,6 +142,17 @@ function finalize(t: Template, draft: Draft, ctx: Ctx, target: number, round: nu
     }
   }
 
+  let fog: FogBuilt | null = null;
+  const fogRng = fogRngFor(ctx.seed, ctx.index);
+  if (crowdInfo && draft.variable && fogAllowed(draft) && fogWanted(fogRng, stop)) {
+    fog = buildFog({ rng: fogRng, crowd: draft.variable.crowd, crowdSeed: crowdInfo.seed, min: crowdInfo.min, max: crowdInfo.max, hiMax: Math.min(draft.variable.max, MAX_CROWD), fixedTrack, fixedP, otherTrack, defaultTrack, model, goal });
+  }
+  if (fog) {
+    const real = fog.persons[fog.rolled];
+    best = { n: real.length, persons: real, groups: fog.outcomes[fog.rolled].groups };
+    bestMiss = fog.miss;
+  }
+
   const tracks = { [fixedTrack]: draft.fixed, [otherTrack]: best.groups } as Record<TrackId, Group[]>;
   const m1 = firstPerson(draft.fixed);
   const m2 = draft.other ? firstPerson(draft.other) : undefined;
@@ -159,7 +179,8 @@ function finalize(t: Template, draft: Draft, ctx: Ctx, target: number, round: nu
   vars.np = peopleCount(best.n);
   const fill = (s: string) => s.replace(/\{(\w+)\}/g, (_, k: string) => vars[k] ?? '');
 
-  const dispatcher = makeDispatcher(rng, stop, draft, fill, { fixedTrack, otherTrack, otherReal: best.persons.some((p) => !p.dummy), n: best.n, canDerail });
+  const o = { fixedTrack, otherTrack, otherReal: best.persons.some((p) => !p.dummy), n: best.n, canDerail };
+  const dispatcher = fog ? makeFogDispatcher(rng, stop, otherTrack, fog) : makeDispatcher(rng, stop, draft, fill, o);
 
   const d: Dilemma = {
     id: `d${ctx.index + 1}`,
@@ -169,6 +190,7 @@ function finalize(t: Template, draft: Draft, ctx: Ctx, target: number, round: nu
     timerMs: TIMER_MS,
     defaultTrack,
     tracks,
+    ...(fog ? { fog: { track: otherTrack, outcomes: fog.outcomes, rolled: fog.rolled, rollSeed: fog.rollSeed } satisfies Fog } : {}),
     passengers: draft.passengers,
     canDerail,
     derailLabel: draft.derailLabel,
@@ -184,9 +206,10 @@ function finalize(t: Template, draft: Draft, ctx: Ctx, target: number, round: nu
     victims: { [fixedTrack]: fixedP, [otherTrack]: best.persons, ...(canDerail ? { derail: passP } : {}) },
     defaultTrack,
     hint: dispatcher?.hint,
+    ...(fog ? { fog: { track: otherTrack, outcomes: fog.outcomes.map((x, i) => ({ p: x.pct / 100, victims: fog.persons[i] })) } } : {}),
   };
   d.predicted = predict(sit, model);
-  return { dilemma: d, miss: bestMiss };
+  return { dilemma: d, miss: bestMiss, fogged: !!fog };
 }
 
 function makeDispatcher(
@@ -218,18 +241,37 @@ function makeDispatcher(
   return { text: fill(pick(rng, draft.say)) };
 }
 
+/** Диспетчер у тумані радить (і бреше) лише колію; відсотки не чіпає. */
+function makeFogDispatcher(rng: Rng, stop: number, fogTrack: TrackId, fog: FogBuilt): DispatcherLine {
+  const lieChance = stop >= LIE_MIN_STOP ? LIE_BASE + LIE_PER_STOP * stop : 0;
+  const r = rng();
+  if (r < lieChance) {
+    const top = fog.outcomes[0].pct;
+    return { text: `Я б їхав у туман. Там, мабуть, нікого. Мабуть — це ${top}%.`, hint: fogTrack, truthful: false };
+  }
+  if (r < lieChance + HINT_TRUE_CHANCE) {
+    const hint: TrackId = rng() < 0.5 ? 'A' : 'B';
+    return { text: `Я б обрав колію ${TRACK_LETTER[hint]}. Але я ж не ти.`, hint, truthful: true };
+  }
+  const parts = fog.outcomes.map((x, i) => `${x.pct}% — ${peopleCount(fog.persons[i].length)}`);
+  return { text: `Там туман, сьомий. Диспетчерська каже: ${parts.join(', ')}. Каву не наливай.` };
+}
+
 /** Генерує дилему номер st.index. Змінює st.memory: постійні персонажі, хто де був. */
 export function generate(st: GenState, stop: number, round: number): Dilemma {
   const rng = mulberry32(seedFor(st.seed, st.index));
-  const ctx: Ctx = { rng, stop, index: st.index, model: st.model, memory: st.memory };
+  const ctx: Ctx = { rng, seed: st.seed, stop, index: st.index, model: st.model, memory: st.memory };
   const target = 0.5 + (rng() * 2 - 1) * spreadFor(stop);
   const recent = st.memory.templates.slice(-RECENT_WINDOW);
   const last = recent[recent.length - 1];
   const avail = TEMPLATES.filter((t) => stop >= t.minStop && (t.maxStop === undefined || stop <= t.maxStop));
   const tried = new Set<string>();
+  const wantFog = fogWanted(fogRngFor(st.seed, st.index), stop);
 
+  // аукціон рідні сильніший за туман, туман (коли він випав) сильніший за решту
+  const rank = (c: Candidate): number => (c.dilemma.meta?.auction ? 2 : wantFog && c.fogged ? 1 : 0);
   let chosen: Candidate | null = null;
-  for (let attempt = 0; attempt < TEMPLATE_ATTEMPTS && !chosen; attempt++) {
+  for (let attempt = 0; attempt < (wantFog ? avail.length : TEMPLATE_ATTEMPTS) && (!chosen || (wantFog && !chosen.fogged && !chosen.dilemma.meta?.auction)); attempt++) {
     const t = weighted(
       rng,
       avail.filter((x) => !tried.has(x.id)).map((x) => ({ item: x, w: x.weight * (x.bonus?.(ctx) ?? 1) * (x.id === last ? REPEAT_LAST_MULT : recent.includes(x.id) ? REPEAT_RECENT_MULT : 1) * coverage(x, st.model) })),
@@ -241,7 +283,7 @@ export function generate(st: GenState, stop: number, round: number): Dilemma {
       const draft = t.build(ctx);
       if (!draft) continue;
       const c = finalize(t, draft, ctx, target, round);
-      if (c && (!chosen || c.miss < chosen.miss)) chosen = c;
+      if (c && (!chosen || rank(c) > rank(chosen) || (rank(c) === rank(chosen) && c.miss < chosen.miss))) chosen = c;
     }
   }
   if (!chosen) {

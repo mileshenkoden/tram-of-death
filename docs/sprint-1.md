@@ -17,7 +17,7 @@
 | P1 | dev-platform | `src/config/balance.ts`, заміна чисел у `generator.ts`/`templates.ts` (костиль 9) | D3 | done |
 | P3 | dev-platform | Прибрати `kin.special!` у `templates.ts:199` (костиль 2) | P1 | done |
 | M0 | dev-mechanics | Валідація JSON у `run.ts:9` (ЗАПИТ від P2) | P2 | done |
-| M1 | dev-mechanics | Тип і генерація Туману + тести | D1, P1 | todo |
+| M1 | dev-mechanics | Тип і генерація Туману + тести | D1, P1 | done |
 | M2 | dev-mechanics | Граф колій Розгалуження + генератор + тести | D2, M1 | todo |
 | S2 | dev-scenes | Рендер Туману: силуети, ймовірності, розкриття | M1, S1 | todo |
 | S3 | dev-scenes | UI Розгалуження: стрілки, перемикання | M2, S2 | todo |

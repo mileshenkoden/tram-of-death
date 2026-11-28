@@ -8,7 +8,10 @@
  * з притяганням до апріорних значень, щоб одне рішення не перевертало модель.
  *
  * α — чутливість до кількості («Рахівник»), β — схильність не чіпати важіль, γ — довіра Диспетчеру.
+ *
+ * Туман: цінність колії V_eff = ε + (1−ρ)·Σ pᵢ·Vᵢ + ρ·max Vᵢ, де ρ — «страх найгіршого».
  */
+import { FOG_LR_RHO, FOG_RHO_PRIOR, FOG_RHO_RANGE } from '../config/balance';
 import type { ChoiceId, Person } from '../core/types';
 
 export const FEATURES = ['kin', 'child', 'elderly', 'pregnant', 'worth', 'potential', 'animal', 'self', 'own'] as const;
@@ -19,8 +22,10 @@ export interface ModelState {
   alpha: number;
   beta: number;
   gamma: number;
-  /** Скільки разів ознака відрізняла варіанти — скільки модель про неї знає. */
-  exposure: Record<Feature | 'count', number>;
+  /** «Страх найгіршого» для колії в тумані, [0,1]. У старих збереженнях поля немає — читати через rhoOf. */
+  rho: number;
+  /** Скільки разів ознака відрізняла варіанти — скільки модель про неї знає. risk — туманні дилеми, plan — розгалуження. */
+  exposure: Record<Feature | 'count' | 'risk' | 'plan', number>;
 }
 
 export const PRIOR: ModelState = {
@@ -28,13 +33,19 @@ export const PRIOR: ModelState = {
   alpha: 1.5,
   beta: 0,
   gamma: 0,
-  exposure: { kin: 0, child: 0, elderly: 0, pregnant: 0, worth: 0, potential: 0, animal: 0, self: 0, own: 0, count: 0 },
+  rho: FOG_RHO_PRIOR,
+  exposure: { kin: 0, child: 0, elderly: 0, pregnant: 0, worth: 0, potential: 0, animal: 0, self: 0, own: 0, count: 0, risk: 0, plan: 0 },
 };
 
 const EPS = 0.5;
 const LR = 0.35;
 const L2 = 0.04;
 const W_RANGE: [number, number] = [-4, 12];
+
+/** ρ зі стану; старі збереження без поля отримують апріор. */
+export function rhoOf(m: ModelState): number {
+  return typeof m.rho === 'number' && Number.isFinite(m.rho) ? clamp(m.rho, ...FOG_RHO_RANGE) : PRIOR.rho;
+}
 
 export function freshModel(): ModelState {
   return structuredClone(PRIOR);
@@ -63,8 +74,19 @@ export function valueOf(p: Person, m: ModelState): number {
   return Math.max(0.02, v);
 }
 
-/** Сума цінностей і сума ознак групи жертв. */
+/** Кеш агрегатів: ключ — масив жертв і стан моделі (моделі незмінні, update повертає нову). */
+const aggCache = new WeakMap<Person[], { m: ModelState; r: { V: number; X: Record<Feature, number> } }>();
+
+/** Сума цінностей і сума ознак групи жертв. Результат лише для читання. */
 function aggregate(victims: Person[], m: ModelState): { V: number; X: Record<Feature, number> } {
+  const hit = aggCache.get(victims);
+  if (hit && hit.m === m) return hit.r;
+  const r = aggregateRaw(victims, m);
+  aggCache.set(victims, { m, r });
+  return r;
+}
+
+function aggregateRaw(victims: Person[], m: ModelState): { V: number; X: Record<Feature, number> } {
   const X = Object.fromEntries(FEATURES.map((f) => [f, 0])) as Record<Feature, number>;
   let V = EPS;
   for (const p of victims) {
@@ -80,16 +102,48 @@ function aggregate(victims: Person[], m: ModelState): { V: number; X: Record<Fea
   return { V, X };
 }
 
+/** Колія в тумані: сценарії з імовірностями (Σp = 1). Реальний сценарій моделі невідомий. */
+export interface FogSituation {
+  track: ChoiceId;
+  outcomes: { p: number; victims: Person[] }[];
+}
+
 export interface Situation {
-  /** Хто гине при кожному варіанті. */
+  /** Хто гине при кожному варіанті. Для колії в тумані значення не читається: беруться fog.outcomes. */
   victims: Partial<Record<ChoiceId, Person[]>>;
+  fog?: FogSituation;
   defaultTrack: ChoiceId;
   hint?: ChoiceId;
 }
 
+interface Agg {
+  /** Ефективна сума цінностей разом з ε. */
+  V: number;
+  /** Ознаки (для туману — очікувані). */
+  X: Record<Feature, number>;
+  /** Лише для туману: E[V] і max V без ε. */
+  fog?: { mean: number; max: number };
+}
+
+/** Агрегат колії в тумані: V_eff за ρ, ознаки як E[X]. */
+function aggregateFog(fog: FogSituation, m: ModelState): Agg {
+  const X = Object.fromEntries(FEATURES.map((f) => [f, 0])) as Record<Feature, number>;
+  let mean = 0;
+  let max = 0;
+  for (const o of fog.outcomes) {
+    const a = aggregate(o.victims, m);
+    const v = a.V - EPS;
+    mean += o.p * v;
+    max = Math.max(max, v);
+    for (const f of FEATURES) X[f] += o.p * a.X[f];
+  }
+  const rho = rhoOf(m);
+  return { V: EPS + (1 - rho) * mean + rho * max, X, fog: { mean, max } };
+}
+
 function scores(s: Situation, m: ModelState) {
   const opts = Object.keys(s.victims) as ChoiceId[];
-  const agg = opts.map((o) => aggregate(s.victims[o] ?? [], m));
+  const agg: Agg[] = opts.map((o) => (s.fog && s.fog.track === o ? aggregateFog(s.fog, m) : aggregate(s.victims[o] ?? [], m)));
   const sc = opts.map((o, i) => -m.alpha * Math.log(agg[i].V) + (o === s.defaultTrack ? m.beta : 0) + (o === s.hint ? m.gamma : 0));
   return { opts, agg, sc };
 }
@@ -111,6 +165,7 @@ export function update(m0: ModelState, s: Situation, chosen: ChoiceId): ModelSta
   let gA = 0;
   let gB = 0;
   let gG = 0;
+  let gR = 0;
   opts.forEach((o, i) => {
     const err = (o === chosen ? 1 : 0) - (P[o] ?? 0);
     const { V, X } = agg[i];
@@ -118,6 +173,8 @@ export function update(m0: ModelState, s: Situation, chosen: ChoiceId): ModelSta
     gA += err * -Math.log(V);
     if (o === s.defaultTrack) gB += err;
     if (o === s.hint) gG += err;
+    const f = agg[i].fog;
+    if (f) gR += err * (-m0.alpha * ((f.max - f.mean) / V));
   });
   for (const f of FEATURES) {
     m.w[f] = clamp(m0.w[f] + LR * gW[f] - L2 * (m0.w[f] - PRIOR.w[f]), ...W_RANGE);
@@ -125,14 +182,23 @@ export function update(m0: ModelState, s: Situation, chosen: ChoiceId): ModelSta
   m.alpha = clamp(m0.alpha + LR * 0.5 * gA - L2 * (m0.alpha - PRIOR.alpha), 0.15, 6);
   m.beta = clamp(m0.beta + LR * gB - L2 * m0.beta, -3, 3);
   m.gamma = clamp(m0.gamma + LR * gG - L2 * m0.gamma, -3, 3);
+  const rho0 = rhoOf(m0);
+  m.rho = clamp(rho0 + FOG_LR_RHO * gR - L2 * (rho0 - PRIOR.rho), ...FOG_RHO_RANGE);
+  m.exposure.risk = m0.exposure.risk ?? 0;
+  m.exposure.plan = m0.exposure.plan ?? 0;
 
   // Що ця дилема перевіряла: ознаки, які відрізнялися між варіантами.
   for (const f of FEATURES) {
     const vals = agg.map((a) => a.X[f]);
     if (Math.max(...vals) !== Math.min(...vals)) m.exposure[f]++;
   }
-  const counts = opts.map((o) => (s.victims[o] ?? []).filter((p) => !p.dummy).length);
+  const real = (ps: Person[]) => ps.filter((p) => !p.dummy).length;
+  const counts = opts.map((o) =>
+    s.fog && s.fog.track === o ? s.fog.outcomes.reduce((n, x) => n + x.p * real(x.victims), 0) : real(s.victims[o] ?? []),
+  );
   if (Math.max(...counts) !== Math.min(...counts)) m.exposure.count++;
+  const fogAgg = agg.find((a) => a.fog);
+  if (fogAgg?.fog && Math.abs(fogAgg.fog.max - fogAgg.fog.mean) > 1e-9) m.exposure.risk++;
   return m;
 }
 

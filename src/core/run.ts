@@ -1,8 +1,9 @@
 import { content } from './content';
-import { generate, PER_STOP } from '../gen/generator';
+import { PER_STOP } from '../config/balance';
+import { generate } from '../gen/generator';
 import { freshMemory, type Memory } from '../gen/memory';
 import { freshModel, update, type ModelState, type Situation } from '../model/valueModel';
-import { instancesOf, optionsOf, realVictims } from './options';
+import { expandGroups, instancesOf, optionsOf, realVictims } from './options';
 import { CURRENT_SAVE_VERSION } from './save';
 import type { ChoiceRecord, Dilemma } from './types';
 
@@ -25,7 +26,8 @@ export function situationOf(d: Dilemma): Situation {
   const inst = instancesOf(d);
   const victims: Situation['victims'] = {};
   for (const o of optionsOf(d)) victims[o] = inst[o];
-  return { victims, defaultTrack: d.defaultTrack, hint: d.dispatcher?.hint };
+  const fog = d.fog && { track: d.fog.track, outcomes: d.fog.outcomes.map((o) => ({ p: o.pct / 100, victims: expandGroups(o.groups) })) };
+  return { victims, defaultTrack: d.defaultTrack, hint: d.dispatcher?.hint, ...(fog ? { fog } : {}) };
 }
 
 /** Весь рейс: генерація, рішення, навчання моделі, пам'ять. */
@@ -64,6 +66,7 @@ export class Run {
     const d = this.current();
     if (!d) return;
     r.predictedP = d.predicted?.[r.chosen];
+    if (d.fog) r.riskTaken = r.chosen === d.fog.track;
     s.model = update(s.model, situationOf(d), r.chosen);
     this.remember(d, r);
     s.log.push(r);

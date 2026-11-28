@@ -144,6 +144,8 @@ export const FOG_RHO_RANGE: readonly [number, number] = [0, 1];
 export const FOG_LR_RHO = 0.2;
 export const FOG_REVEAL_MS = 1500;
 export const FOG_FIT_TOL = 0.1;
+/** Форми розподілу в кроках FOG_PCT_STEP: tail 90/10, coin 50/50, ladder 60/30/10. */
+export const FOG_SHAPE_UNITS = { tail: [9, 1], coin: [5, 5], ladder: [6, 3, 1] } as const satisfies Record<string, readonly number[]>;
 
 // ---------- 9. Розгалуження ----------
 export const BRANCH_CHANCE_BY_STOP = [0, 0, 0, 0.25, 0.3, 0.35];
