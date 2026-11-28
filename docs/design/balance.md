@@ -2,6 +2,8 @@
 
 Рядки наведені станом на коміт `1fac49a`. Пропонований файл: `src/config/balance.ts` (експорти в `SCREAMING_SNAKE_CASE`, значення не змінювати під час P1). Колонка ×2 показує, що станеться при подвоєнні.
 
+**Примітка (після P1/P3):** усі числа з таблиць 1–7 тепер живуть у `src/config/balance.ts` під тими самими назвами. Колонки «Де» / «рядок» із посиланнями `generator.ts:N` / `templates.ts:N` — історичні (місце до винесення); поточне місце шукай за назвою константи в `balance.ts`.
+
 ## 1. Структура рейсу і таймер (`generator.ts`)
 | Назва в balance.ts | Знач. | Де | Що це | ×2 |
 |---|---|---|---|---|
@@ -68,7 +70,8 @@
 | `CLASSIC_FIXED_MAX` / `CLASSIC_VAR_MAX` | 2 / 5 | :94, :98 | розмір пари і змінної сторони у «класиці» |
 | `CHILD_MAX_AGE` | 13 | :113 | «дитина» для шаблону |
 | `KIN_ADULT_MIN_AGE` | 13 (`> 13`) | :197, :305, :323 | рідня без дітей |
-| `CROWD_MIN_DEFAULT` | 1 (2 для child :117, future :155, pregnant :267, celebrity :286) | різні | мінімум натовпу |
+| `CROWD_MIN_DEFAULT` | 1 | різні | мінімум натовпу за замовчуванням |
+| `CROWD_MIN_PAIRED` | 2 (child :117, future :155, pregnant :267, celebrity :286) | balance.ts:98 | мінімум натовпу для child, future, pregnant, celebrity |
 | `CROWD_MAX_SMALL` | 300 | :174, :229, :248 | villain, pet, dogs |
 | `CROWD_MAX_CELEB` | 500 | :286 | celebrity |
 | `CROWD_MAX_LARGE` | 1000 | :117, :136, :155, :267, :310, :375, :431, :450 | решта шаблонів |
@@ -76,7 +79,7 @@
 | `PASSENGER_KIN_CHANCE` | 0.35 | :304 | чи є рідня в салоні |
 | `FILLER_FIXED_PER_STOP` | 3 (`int(1, 3*stop)`) | :449 | розмір фіксованої сторони в запасному шаблоні |
 | `ECHO_KILLED_CHANCE` | 0.5 | :394 | «відомсти» проти «подяки» |
-| `ECHO_FACT_WEIGHTS` | ±1, ±2 | :407–423 | вага фактів ехо (впливає на `worth`) |
+| `ECHO_FACT_WEIGHTS` | `{good: 1, bad: -1, veryGood: 2, veryBad: -2}` | balance.ts:114 (було :407–423) | вага фактів ехо (впливає на `worth`) |
 
 ## 7. Аукціон рідні і пам'ять (`templates.ts`)
 | Назва | Знач. | Де | Що це | ×2 |
@@ -108,6 +111,7 @@
 Повні описи й ×2 — у `fog.md` і `branching.md`. Місце: `src/config/balance.ts`, секції `FOG_*`, `BRANCH_*`.
 - Туман: `FOG_CHANCE_BY_STOP = [0,0,0.2,0.3,0.35,0.4]`, `FOG_OUTCOMES_MIN/MAX = 2/3`, `FOG_PCT_STEP = 10`, `FOG_MAX_RATIO = 10`, `FOG_MIN_BEST = 1`, `FOG_RHO_PRIOR = 0.25`, `FOG_RHO_RANGE = [0,1]`, `FOG_LR_RHO = 0.2`, `FOG_REVEAL_MS = 1500`, `FOG_FIT_TOL = 0.10`.
 - Розгалуження: `BRANCH_CHANCE_BY_STOP = [0,0,0,0.25,0.3,0.35]`, `BRANCH_ARROWS_BY_STOP = [0,0,0,2,3,3]`, `BRANCH_THREE_CHANCE = {4: 0.3, 5: 0.5}`, `BRANCH_WEIGHT = 1.6`, `BRANCH_PEEK_SLACK = 1`, `BRANCH_MIN_P = 0.15`, `BRANCH_KAPPA_PRIOR = 0.5`, `BRANCH_LOOKAHEAD_MAX = 1`, `BRANCH_LR_KAPPA = 0.2`, `BRANCH_ARROW_MS = 90000` (таймер кожної стрілки, загального таймера немає), `BRANCH_FIT_TOL = 0.10`.
+- Примітка: для дилеми з Розгалуженням `Dilemma.timerMs` НЕ дорівнює `TIMER_MS` (180 000): у кожної стрілки власний `BRANCH_ARROW_MS` (`balance.ts:160`), загального таймера дилеми немає. Тести й HUD не мають припускати `timerMs === TIMER_MS`.
 - Спільне: `FOG_BRANCH_MIN_STOP = 5` (разом лише в депо 5), `FOG_BRANCH_CHANCE = 0.25` (частка розгалужень із туманом на останній стрілці).
 
 ## 10. Ліміти для P1 і дублі
