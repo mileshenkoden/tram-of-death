@@ -1,6 +1,7 @@
 import type Phaser from 'phaser';
 import { instancesOf, realVictims } from '../core/options';
 import type { ChoiceRecord, Dilemma } from '../core/types';
+import { countLabel, groupsCount } from './fogView';
 import { button, COLOR, panel, text, W } from './theme';
 
 /** Підсумкові рядки під описом наслідку. */
@@ -14,7 +15,24 @@ export function outcomeLines(d: Dilemma, rec: ChoiceRecord): string[] {
     const pct = Math.round(rec.predictedP * 100);
     lines.push(pct >= 50 ? `Диспетчер ставив ${pct}%, що ти так зробиш.` : `Диспетчер ставив лише ${pct}%, що ти так зробиш. Ти його здивував.`);
   }
+  lines.push(...fogLines(d, rec));
   return lines;
+}
+
+/** Рядки про туман: що випало, і що було б на невибраній колії. */
+function fogLines(d: Dilemma, rec: ChoiceRecord): string[] {
+  const fog = d.fog;
+  if (!fog) return [];
+  const rolled = fog.outcomes[fog.rolled];
+  if (!rolled) return [];
+  const n = groupsCount(rolled.groups);
+  if (rec.chosen !== fog.track) return [`Якби ти поїхав у туман: було б ${countLabel(n)} (випало ${rolled.pct}%). Але ти ж не знав.`];
+  const best = Math.min(...fog.outcomes.map((o) => groupsCount(o.groups)));
+  return [
+    n > best
+      ? `Туман розійшовся. Це було те саме ${rolled.pct}%. Диспетчер просить не називати це невезінням: це статистика.`
+      : `Туман розійшовся. Їх було ${countLabel(n)}. Решти ти не побачиш ніколи, і так навіть краще.`,
+  ];
 }
 
 /** Панель наслідку, що виїжджає знизу, і за 700 мс кнопка переходу далі. */

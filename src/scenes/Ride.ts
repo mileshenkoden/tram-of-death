@@ -163,12 +163,15 @@ export class RideScene extends Phaser.Scene {
     r.controls.disable();
     r.lanes.disableTaps();
     r.hud.clearTimer();
-    if (rec.chosen === 'derail') {
-      r.tram.animateDerail(() => this.showOutcome(r, rec));
-    } else {
-      r.victimsLane = rec.chosen;
-      r.tram.animateRide(r.rails.routes[rec.chosen], () => this.showOutcome(r, rec));
-    }
+    // у тумані спершу розкриття, і лише потім їде трамвай
+    r.lanes.revealFog(rec.chosen === 'derail' ? null : rec.chosen, () => {
+      if (rec.chosen === 'derail') {
+        r.tram.animateDerail(() => this.showOutcome(r, rec));
+      } else {
+        r.victimsLane = rec.chosen;
+        r.tram.animateRide(r.rails.routes[rec.chosen], () => this.showOutcome(r, rec));
+      }
+    });
   }
 
   private showOutcome(r: Round, rec: ChoiceRecord): void {

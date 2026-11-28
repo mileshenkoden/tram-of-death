@@ -1,6 +1,6 @@
 import type Phaser from 'phaser';
 import { content } from '../core/content';
-import { PER_STOP } from '../gen/generator';
+import { PER_STOP } from '../config/balance';
 import type { Dilemma } from '../core/types';
 import { sfx } from '../audio/sfx';
 import { COLOR, panel, text, typeText, W } from './theme';

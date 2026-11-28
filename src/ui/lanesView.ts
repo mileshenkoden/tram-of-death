@@ -1,8 +1,9 @@
 import Phaser from 'phaser';
-import { instancesOf } from '../core/options';
+import { expandGroups, instancesOf } from '../core/options';
 import { groupLabels } from '../gen/labels';
 import type { Dilemma, Person, TrackId } from '../core/types';
 import { sfx } from '../audio/sfx';
+import { FogLane } from './fogView';
 import { crowdBody, personBody, personTitle } from './dossier';
 import { popWord, drawPerson } from './figures';
 import { LANE_X, TRACK_LETTER, type RideHost } from './rideConst';
@@ -22,17 +23,33 @@ interface PersonView {
 /** Люди на коліях: фігури, плашки натовпу, підписи колій, збивання й радість тих, хто вижив. */
 export class LanesView {
   private readonly people: PersonView[] = [];
+  private fogLane?: FogLane;
 
   constructor(
     private readonly scene: Phaser.Scene,
     private readonly d: Dilemma,
     private readonly host: RideHost,
   ) {
-    const inst = instancesOf(d);
     for (const lane of ['A', 'B'] as TrackId[]) {
-      this.addPeople(lane, inst[lane]);
+      if (d.fog?.track === lane) this.fogLane = new FogLane(scene, d.fog, lane, host);
+      else this.addPeople(lane, expandGroups(d.tracks[lane]));
       this.addCaption(lane);
     }
+  }
+
+  /** Розкриває туман (якщо він є): реальні люди з'являються лише тут. Невибрана колія — сірим. */
+  revealFog(chosen: TrackId | null, onDone: () => void): void {
+    const fog = this.d.fog;
+    if (!fog || !this.fogLane) return onDone();
+    this.fogLane.reveal(() => {
+      const before = this.people.length;
+      this.addPeople(fog.track, instancesOf(this.d)[fog.track]);
+      this.people.slice(before).forEach((pv) => {
+        pv.view.setAlpha(0);
+        this.scene.tweens.add({ targets: pv.view, alpha: chosen === fog.track ? 1 : 0.45, duration: 400 });
+      });
+      this.scene.time.delayedCall(700, onDone);
+    });
   }
 
   private tappable(zone: Phaser.GameObjects.Zone, onTap: () => void): void {
@@ -75,7 +92,8 @@ export class LanesView {
     const badge = this.scene.add.graphics();
     badge.fillStyle(COLOR.tram, 1).fillCircle(x0, 248, 15);
     text(this.scene, x0, 248, TRACK_LETTER[lane], { size: 18, weight: '900', color: COLOR.ink }).setOrigin(0.5);
-    text(this.scene, x0, 270, groupLabels(this.d.tracks[lane]).join('\n'), { size: 14, weight: '700', color: COLOR.text, wrap: 236, lineSpacing: 2 })
+    const label = this.d.fog?.track === lane ? 'У ТУМАНІ' : groupLabels(this.d.tracks[lane]).join('\n');
+    text(this.scene, x0, 270, label, { size: 14, weight: '700', color: COLOR.text, wrap: 236, lineSpacing: 2 })
       .setOrigin(0.5, 0)
       .setBackgroundColor('rgba(13,10,31,0.88)')
       .setPadding(8, 4, 8, 4);
@@ -83,6 +101,7 @@ export class LanesView {
 
   /** Після розв'язки людей більше не можна торкатись. */
   disableTaps(): void {
+    this.fogLane?.disableTaps();
     for (const p of this.people) p.zone.disableInteractive();
   }
 
