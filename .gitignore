@@ -1,5 +1,9 @@
 node_modules
 dist
+.env*
+.DS_Store
+*.log
+coverage
+.claude/settings.local.json
 .claude/budget.json
 .claude/budget.json.tmp
-.claude/settings.local.json
